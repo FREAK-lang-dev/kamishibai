@@ -1,0 +1,6 @@
+examples/*/src/main
+*.fk.c
+*.ll
+*.o
+.freak/
+hangar.lock

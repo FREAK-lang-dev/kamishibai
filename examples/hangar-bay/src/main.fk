@@ -1,0 +1,22 @@
+use self::bay::{build_app, switchboard}
+use akuma::{unleash_rift, rift_awake, rift_error, rift_next, rift_slay, ritual_next, finish}
+
+-- freak run, then open http://127.0.0.1:8090
+-- FREAK_BAY_PORT picks another port. One live tab at a time on 0.15.
+task main() {
+    pilot mut port = 8090
+    pilot wanted = process::env("FREAK_BAY_PORT")
+    if wanted != "" { port = wanted.to_int() }
+    pilot rift = unleash_rift(build_app(), "127.0.0.1", port)
+    if rift_error(rift) != "" {
+        say rift_error(rift)
+        process::exit(1)
+    }
+    say "hangar bay open on http://127.0.0.1:" + word_from_int(port)
+    repeat while rift_awake(rift) {
+        pilot o = rift_next(rift)
+        repeat while ritual_next(o) { switchboard(o) }
+        finish(o)
+    }
+    rift_slay(rift)
+}

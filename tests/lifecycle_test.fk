@@ -1,0 +1,92 @@
+-- lifecycle: debut, curtain, gifts that change, ink_raw, title.
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use akuma::{summon, akuma_quiet}
+use self::kami::{Koma, Ito, koma_name, koma_key, el, shut, attr, ink, ink_raw, el_ink, cue, cued, debut, hold_int, stir_int, hold_bool, stir_bool, panel, gift_int, gift_word, gifted_int, gifted_word, stage_title}
+use self::butai::{kamishibai_on, scene, act, acting, ito_fake, fake_cue, fake_check, ito_html, ito_frame, ito_komas}
+
+pilot mut debuts = 0
+pilot mut curtains = 0
+pilot mut farewells = ""
+
+task badge(k: Koma) -> void {
+    if debut(k) { debuts += 1 }
+    if cued(k, "curtain") {
+        curtains += 1
+        farewells = farewells + koma_key(k) + ";"
+        give back
+    }
+    el(k, "span")
+    attr(k, "class", "badge")
+    ink(k, gifted_word(k, "label", "?") + " x" + word_from_int(gifted_int(k, "level", 1)))
+    shut(k)
+}
+
+task deck(k: Koma) -> void {
+    pilot mut shown = hold_int(k, "shown", 3)
+    pilot mut level = hold_int(k, "level", 1)
+    if cued(k, "fewer") { shown = stir_int(k, "shown", shown - 1) }
+    if cued(k, "level") { level = stir_int(k, "level", level + 1) }
+    stage_title(k, "deck of " + word_from_int(shown))
+    el(k, "div")
+    for each i in 0..shown {
+        panel(k, "badge", "b" + word_from_int(i))
+        gift_word(k, "label", "pilot " + word_from_int(i))
+        gift_int(k, "level", level)
+        shut(k)
+    }
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "fewer")
+    ink(k, "fewer")
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "level")
+    ink(k, "level up")
+    shut(k)
+    el(k, "div")
+    ink_raw(k, "<em>trusted</em>")
+    ink(k, "level " + word_from_int(level))
+    shut(k)
+}
+
+task stage(k: Koma) -> void {
+    when koma_name(k) {
+        "deck" -> { deck(k) }
+        "badge" -> { badge(k) }
+    }
+}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+task main() {
+    pilot app = summon()
+    akuma_quiet(app)
+    pilot show = kamishibai_on(app)
+    scene(show, "/", "deck")
+    pilot ito = ito_fake(show, "/")
+    pump(ito)
+    test_assert_int("deck + 3 badges", 4, ito_komas(ito))
+    test_assert_int("3 badge debuts", 3, debuts)
+    test_assert("raw html kept raw", ito_html(ito).contains("<em>trusted</em>level 1"))
+    test_assert("title patch", ito_frame(ito).contains("[\"T\",\"deck of 3\"]"))
+
+    fake_cue(ito, "fewer", "")
+    pump(ito)
+    test_assert_int("one badge left the stage", 3, ito_komas(ito))
+    test_assert_int("its curtain ran once", 1, curtains)
+    test_assert_word("the last one left", "b2;", farewells)
+    test_assert_int("no new debuts", 3, debuts)
+    test_assert("badge gone from the page", not ito_html(ito).contains("pilot 2"))
+
+    -- a gift change redraws the kids; raw html forces a replace of its parent
+    fake_cue(ito, "level", "")
+    pump(ito)
+    test_assert("kids got the new gift", ito_html(ito).contains("pilot 0 x2") and ito_html(ito).contains("pilot 1 x2"))
+    pilot f = ito_frame(ito)
+    test_assert("badges patched by text", f.contains("pilot 0 x2"))
+    test_assert("raw parent replaced", f.contains("[\"h\","))
+    test_assert_int("still 3 komas", 3, ito_komas(ito))
+    say "lifecycle: ok"
+}

@@ -1,0 +1,408 @@
+-- kamishibai::butai (舞台, the stage): wiring a show into an akuma app,
+-- the pump loop (perform / act / acting), events from the browser, and
+-- fake itos for tests.
+use akuma::{Akuma, Offering, rite_get, ritual_name, path_of, query_word, reply_html, reply_bytes, reply_text, possess, possessed, heed, heed_kind, chant, dispel, offering_fake}
+use self::kami::{Kamishibai, Ito, Koma, kamishibai_shows, ks_new_ito, ks_new_koma, ks_enqueue, ks_drop_koma, ks_leave, ks_release_ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_find_node, ks_children, ks_slot_find, ks_html, ks_kid, ks_mode_fake, ks_mode_prerender, ks_mode_live, ks_mode_done}
+use self::sabaki::{ks_commit_turn, ks_stage_html}
+use self::client::{ks_client_js}
+
+-- ---------------------------------------------------------------- the show
+
+-- Add kamishibai to an akuma app: serves /_ks/kamishibai.js and the
+-- /_ks/ito WebSocket. Then add scenes.
+task kamishibai_on(app: Akuma) -> Kamishibai {
+    pilot index = kamishibai_shows.length()
+    pilot show = Kamishibai { app: app, index: index, scene_paths: array_new(), scene_komas: array_new(), title: "kamishibai", head: "" }
+    kamishibai_shows.push(show)
+    rite_get(app, "/_ks/kamishibai.js", "ks:js:" + word_from_int(index))
+    rite_get(app, "/_ks/ito", "ks:ito:" + word_from_int(index))
+    give back show
+}
+
+-- GET `path` shows the koma named `koma` as a whole page.
+task scene(show: Kamishibai, path: word, koma: word) -> void {
+    array_push(show.scene_paths, path)
+    array_push(show.scene_komas, koma)
+    rite_get(show.app, path, "ks:scene:" + word_from_int(show.index))
+}
+
+-- The page title (a koma can change it with stage_title).
+task kamishibai_title(show: Kamishibai, title: word) -> void { show.title = title }
+
+-- Extra HTML for <head>: stylesheets, fonts, a favicon.
+task kamishibai_head(show: Kamishibai, html: word) -> void { show.head = show.head + html }
+
+task ks_scene_koma(show: Kamishibai, path: word) -> word {
+    for each i in 0..array_len(show.scene_paths) {
+        if array_get(show.scene_paths, i) == path { give back array_get(show.scene_komas, i) }
+    }
+    give back ""
+}
+
+-- True for the rites kamishibai_on and scene added: hand them to perform.
+task kamishibai_rite(o: Offering) -> bool { give back ritual_name(o).starts_with("ks:") }
+
+task ks_show_of(o: Offering) -> Kamishibai {
+    pilot name = ritual_name(o)
+    pilot n = name.length()
+    pilot mut at = n - 1
+    repeat while at > 0 and name.char_at(at) != ":" { at -= 1 }
+    pilot index = name.substring(at + 1, n - at - 1).to_int()
+    give back kamishibai_shows[index]
+}
+
+-- ---------------------------------------------------------------- perform / act
+
+-- Start a kamishibai rite: the script file, a prerendered page, or a live
+-- thread over a WebSocket. Then run the pump:
+--     pilot ito = perform(o)
+--     repeat while act(ito) { stage(acting(ito)) }
+task perform(o: Offering) -> Ito {
+    pilot show = ks_show_of(o)
+    pilot name = ritual_name(o)
+    if name.starts_with("ks:js:") {
+        pilot ito = ks_new_ito(show, o, ks_mode_done())
+        pilot mut js = ByteBuffer::new()
+        js.write_word(ks_client_js())
+        reply_bytes(o, 200, "text/javascript; charset=utf-8", js)
+        js.release()
+        give back ito
+    }
+    if name.starts_with("ks:scene:") {
+        pilot ito = ks_new_ito(show, o, ks_mode_prerender())
+        ks_open_scene(ito, path_of(o), o.query)
+        if ito.root < 0 {
+            reply_text(o, 404, "no scene here")
+            ito.mode = ks_mode_done()
+        }
+        give back ito
+    }
+    -- the live thread
+    pilot ito = ks_new_ito(show, o, ks_mode_live())
+    pilot wanted = query_word(o, "path", "/")
+    if not possess(o) {
+        ito.mode = ks_mode_done()
+        give back ito
+    }
+    pilot mut path = wanted
+    pilot mut query = ""
+    for each i in 0..wanted.length() {
+        if query == "" and path == wanted and wanted.char_at(i) == "?" {
+            path = wanted.substring(0, i)
+            query = wanted.substring(i + 1, wanted.length() - i - 1)
+        }
+    }
+    ks_open_scene(ito, path, query)
+    if ito.root < 0 {
+        dispel(o, 1008, "no scene at " + path)
+        ito.mode = ks_mode_done()
+    }
+    give back ito
+}
+
+task ks_open_scene(ito: Ito, path: word, query: word) -> void {
+    ito.path = path
+    ito.query = query
+    pilot koma = ks_scene_koma(ito.show, path)
+    if koma == "" { give back }
+    ito.root = ks_new_koma(ito, koma, "", -1)
+    ks_seti(ito.k_wrap, ito.root, 0)
+    ks_enqueue(ito, ito.root)
+}
+
+-- The koma act() just picked: hand it to your stage switchboard.
+task acting(ito: Ito) -> Koma { give back Koma { ito: ito, id: ito.current } }
+
+-- Wrap up the koma that was just drawn.
+task ks_end_draw(ito: Ito) -> void {
+    pilot k = ito.current
+    if k < 0 { give back }
+    ito.current = -1
+    -- close anything left open
+    pilot card = ks_geti(ito.k_next, k)
+    pilot opened = array_len(ito.stack)
+    if card >= 0 and opened > 0 {
+        say "kamishibai: koma '" + array_get(ito.k_name, k) + "' left " + word_from_int(opened) + " element(s) open; closing them"
+        for each i in 0..opened {
+            array_push(card, ">")
+            array_push(card, "")
+            array_push(card, "")
+            array_push(card, "")
+        }
+    }
+    array_release(ito.stack)
+    ito.stack = array_new()
+    if ito.cue_koma == k {
+        ito.cue_koma = -1
+        ito.cue_name = ""
+        ito.cue_value = ""
+        ito.cue_key = ""
+    }
+    if array_get(ito.k_alive, k) == "2" {
+        -- the curtain run is over
+        ks_drop_koma(ito, k)
+        give back
+    }
+    array_set(ito.k_debut, k, "0")
+    -- kids not drawn this time leave the stage
+    pilot kids = ks_geti(ito.k_kids, k)
+    pilot mut i = 1
+    repeat while i < array_len(kids) {
+        pilot kid = array_get(kids, i).to_int()
+        if array_get(ito.k_alive, kid) == "1" and ks_geti(ito.k_seen, kid) != ito.gen { ks_leave(ito, kid) }
+        i += 2
+    }
+}
+
+task ks_begin_draw(ito: Ito, k: int) -> bool {
+    array_set(ito.k_queued, k, "0")
+    pilot alive = array_get(ito.k_alive, k)
+    if alive == "0" { give back false }
+    ito.current = k
+    ito.gen = ito.gen + 1
+    array_release(ito.autokeys)
+    ito.autokeys = array_new()
+    pilot old = ks_geti(ito.k_next, k)
+    if old >= 0 { array_release(old) }
+    ks_seti(ito.k_next, k, array_new())
+    if alive == "2" {
+        ito.cue_koma = k
+        ito.cue_name = "curtain"
+        ito.cue_value = ""
+        ito.cue_key = ""
+        give back true
+    }
+    if array_get(ito.k_drawn, k) == "0" {
+        array_set(ito.k_drawn, k, "1")
+        array_push(ito.drawn, word_from_int(k))
+    }
+    give back true
+}
+
+-- Run the show one koma at a time: true means "draw acting(ito) now".
+-- Between turns it sends patches, and on a live thread it waits for the
+-- browser's next event. False when the page is done (or the tab closed).
+task act(ito: Ito) -> bool {
+    ks_end_draw(ito)
+    repeat while true {
+        if ito.mode == ks_mode_done() { give back false }
+        if ito.qpos < array_len(ito.queue) {
+            pilot k = array_get(ito.queue, ito.qpos).to_int()
+            ito.qpos = ito.qpos + 1
+            if ks_begin_draw(ito, k) { give back true }
+        } else {
+            array_release(ito.queue)
+            ito.queue = array_new()
+            ito.qpos = 0
+            pilot frame = ks_commit_turn(ito)
+            if frame != "" {
+                ito.last_frame = frame
+                array_push(ito.frames, frame)
+            }
+            if ito.mode == ks_mode_prerender() {
+                reply_html(ito.o, 200, ks_page(ito))
+                ito.mode = ks_mode_done()
+                ks_release_ito(ito)
+                give back false
+            }
+            if ito.mode == ks_mode_fake() { give back false }
+            -- live
+            if frame != "" {
+                if not chant(ito.o, frame) {
+                    ito.mode = ks_mode_done()
+                    ks_release_ito(ito)
+                    give back false
+                }
+            }
+            pilot msg = heed(ito.o)
+            if heed_kind(ito.o) == "closed" or not possessed(ito.o) {
+                ito.mode = ks_mode_done()
+                ks_release_ito(ito)
+                give back false
+            }
+            if heed_kind(ito.o) == "text" { ks_hear(ito, msg) }
+        }
+    }
+    give back false
+}
+
+task ks_page(ito: Ito) -> word {
+    pilot show = ito.show
+    pilot mut target = ito.path
+    if ito.query != "" { target = target + "?" + ito.query }
+    give back "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + ks_html(ito.title) + "</title><style>ks-koma\{display:contents\}</style>" + show.head + "</head><body><div id=\"ks-root\" data-ks-path=\"" + ks_html(target) + "\">" + ito.root_html + "</div><script src=\"/_ks/kamishibai.js\" defer></script></body></html>\n"
+}
+
+-- ---------------------------------------------------------------- events
+
+-- One message from the browser: "e<TAB>seq<TAB>node<TAB>event<TAB>value".
+task ks_hear(ito: Ito, msg: word) -> void {
+    pilot n = msg.length()
+    pilot mut fields: List<word> = []
+    pilot mut start = 0
+    for each i in 0..n {
+        if fields.length() < 4 and msg.char_at(i) == "\t" {
+            fields.push(msg.substring(start, i - start))
+            start = i + 1
+        }
+    }
+    if fields.length() < 4 or fields[0] != "e" { give back }
+    pilot value = msg.substring(start, n - start)
+    pilot seq = fields[1].to_int()
+    if seq > ito.seq { ito.seq = seq }
+    ks_dispatch(ito, fields[2].to_int(), fields[3], value)
+}
+
+-- Route an event on node `node` to the koma that drew it.
+task ks_dispatch(ito: Ito, node: int, event: word, value: word) -> bool {
+    if node <= 0 or node >= array_len(ito.owner) { give back false }
+    pilot koma = array_get(ito.owner, node).to_int()
+    if koma < 0 or koma >= array_len(ito.k_name) { give back false }
+    if array_get(ito.k_alive, koma) != "1" { give back false }
+    pilot card = ks_geti(ito.k_card, koma)
+    if card < 0 { give back false }
+    pilot at = ks_find_node(card, word_from_int(node))
+    if at < 0 { give back false }
+    pilot n = ks_op_count(card)
+    pilot mut j = at + 1
+    pilot mut cue_name = ""
+    repeat while j < n and cue_name == "" {
+        pilot kind = ks_op(card, j, 0)
+        if kind == "!" {
+            if ks_op(card, j, 1) == event and (ks_op(card, j, 3) == "" or ks_op(card, j, 3) == value) { cue_name = ks_op(card, j, 2) }
+        } else if kind != "@" { j = n }
+        j += 1
+    }
+    if cue_name == "" { give back false }
+    if cue_name.starts_with("__bind:") {
+        -- the browser already shows what was typed: note it on the stage
+        -- card so the redraw doesn't echo the value back
+        pilot mut a = at + 1
+        repeat while a < n and ks_op(card, a, 0) == "@" {
+            if ks_op(card, a, 1) == "value" { ks_op_set(card, a, 2, value) }
+            a += 1
+        }
+        ks_write_slot(ito, koma, cue_name.substring(7, cue_name.length() - 7), value)
+        give back true
+    }
+    if cue_name.starts_with("__check:") {
+        ks_write_slot(ito, koma, cue_name.substring(8, cue_name.length() - 8), value)
+        give back true
+    }
+    ito.cue_koma = koma
+    ito.cue_name = cue_name
+    ito.cue_value = value
+    ito.cue_key = ks_key_or_koma(ito, koma, card, at)
+    ks_enqueue(ito, koma)
+    give back true
+}
+
+task ks_write_slot(ito: Ito, koma: int, name: word, value: word) -> void {
+    pilot h = ks_geti(ito.k_slots, koma)
+    pilot at = ks_slot_find(h, name)
+    if at >= 0 {
+        if array_get(h, at) == value { give back }
+        array_set(h, at, value)
+    } else {
+        array_push(h, name)
+        array_push(h, value)
+    }
+    ks_enqueue(ito, koma)
+}
+
+-- The key of the element at op `at`, of its nearest keyed ancestor, or
+-- else the panel key the koma itself was drawn with.
+task ks_key_or_koma(ito: Ito, koma: int, card: int, at: int) -> word {
+    pilot k = ks_key_at(card, at)
+    if k != "" { give back k }
+    pilot own = array_get(ito.k_key, koma)
+    if own.starts_with("~") { give back "" }
+    give back own
+}
+
+-- The key of the element at op `at`, or of its nearest keyed ancestor.
+task ks_key_at(card: int, at: int) -> word {
+    pilot mut keys: List<word> = []
+    for each i in 0..at + 1 {
+        pilot kind = ks_op(card, i, 0)
+        if kind == "<" or kind == "p" { keys.push(ks_op(card, i, 2)) }
+        else if kind == ">" { keys.pop() }
+    }
+    pilot mut k = keys.length() - 1
+    repeat while k >= 0 {
+        if keys[k] != "" { give back keys[k] }
+        k -= 1
+    }
+    give back ""
+}
+
+-- ---------------------------------------------------------------- fakes for tests
+
+-- A thread with no browser behind it: draw with the usual pump loop, poke
+-- it with fake_cue / fake_input, read it back with ito_html / ito_frame.
+task ito_fake(show: Kamishibai, target: word) -> Ito {
+    pilot o = offering_fake(show.app, "GET", target, "")
+    pilot ito = ks_new_ito(show, o, ks_mode_fake())
+    ks_open_scene(ito, path_of(o), o.query)
+    give back ito
+}
+
+-- Fire `event` on the first element (in drawing order) that has cue
+-- `name`. With `keyw`, only inside the list item keyed `keyw`.
+task fake_cue(ito: Ito, name: word, value: word) -> bool { give back fake_cue_at(ito, name, "", value) }
+
+task fake_cue_at(ito: Ito, name: word, keyw: word, value: word) -> bool {
+    for each koma in 0..array_len(ito.k_name) {
+        if array_get(ito.k_alive, koma) == "1" {
+            pilot card = ks_geti(ito.k_card, koma)
+            if card >= 0 {
+                for each j in 0..ks_op_count(card) {
+                    if ks_op(card, j, 0) == "!" and ks_op(card, j, 2) == name {
+                        -- find the element this cue belongs to
+                        pilot mut e = j - 1
+                        repeat while e > 0 and ks_op(card, e, 0) != "<" { e -= 1 }
+                        if keyw == "" or ks_key_or_koma(ito, koma, card, e) == keyw {
+                            pilot mut v = value
+                            if ks_op(card, j, 3) != "" { v = ks_op(card, j, 3) }
+                            ito.seq = ito.seq + 1
+                            give back ks_dispatch(ito, ks_op(card, e, 3).to_int(), ks_op(card, j, 1), v)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    say "kamishibai: fake_cue found no '" + name + "' on stage"
+    give back false
+}
+
+-- Type `value` into the input bound to state `name`.
+task fake_input(ito: Ito, name: word, value: word) -> bool { give back fake_cue_at(ito, "__bind:" + name, "", value) }
+
+-- Tick or untick the checkbox bound to `name`.
+task fake_check(ito: Ito, name: word, on_off: bool) -> bool {
+    pilot mut v = "false"
+    if on_off { v = "true" }
+    give back fake_cue_at(ito, "__check:" + name, "", v)
+}
+
+-- The page body as the browser has it now.
+task ito_html(ito: Ito) -> word { give back ks_stage_html(ito) }
+
+-- The last patch frame sent ("" before the first).
+task ito_frame(ito: Ito) -> word { give back ito.last_frame }
+
+-- How many frames have been sent.
+task ito_frames(ito: Ito) -> int { give back array_len(ito.frames) }
+
+-- How many komas are on stage.
+task ito_komas(ito: Ito) -> int {
+    pilot mut n = 0
+    for each i in 0..array_len(ito.k_alive) { if array_get(ito.k_alive, i) == "1" { n += 1 } }
+    give back n
+}
+
+task ito_release(ito: Ito) -> void { ks_release_ito(ito) }
+
+-- The show kamishibai_on made `index`-th (0 for most apps): handy in tests.
+task kamishibai_show(index: int) -> Kamishibai { give back kamishibai_shows[index] }

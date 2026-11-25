@@ -1,0 +1,685 @@
+-- kamishibai::kami (紙, the paper): the show, the threads of fate (itos),
+-- the komas that live on them, the cards they draw and the state they hold.
+--
+-- V3.5 shapes can't own Lists, so every table is a word-array handle and
+-- numbers are kept as words. A koma is just (ito, id): the id indexes the
+-- k_* tables of its ito.
+use akuma::{Akuma, Offering}
+
+shape Kamishibai {
+    app: Akuma
+    index: int
+    scene_paths: int
+    scene_komas: int
+    title: word
+    head: word
+}
+
+-- One thread of fate per open browser tab (or per prerender, or per fake).
+shape Ito {
+    show: Kamishibai
+    o: Offering
+    mode: int
+    path: word
+    query: word
+    root: int
+    k_name: int
+    k_key: int
+    k_parent: int
+    k_depth: int
+    k_alive: int
+    k_queued: int
+    k_card: int
+    k_next: int
+    k_slots: int
+    k_gifts: int
+    k_kids: int
+    k_seen: int
+    k_wrap: int
+    k_debut: int
+    k_drawn: int
+    queue: int
+    qpos: int
+    drawn: int
+    current: int
+    stack: int
+    gen: int
+    autokeys: int
+    panel_child: int
+    cue_koma: int
+    cue_name: word
+    cue_value: word
+    cue_key: word
+    cue_op: int
+    next_node: int
+    owner: int
+    patches: int
+    seq: int
+    last_frame: word
+    frames: int
+    root_html: word
+    title: word
+    error: word
+    released: bool
+}
+
+-- A panel of the story: the koma being drawn right now.
+shape Koma {
+    ito: Ito
+    id: int
+}
+
+pilot mut kamishibai_shows: List<Kamishibai> = []
+
+-- modes
+task ks_mode_fake() -> int { give back 0 }
+task ks_mode_prerender() -> int { give back 1 }
+task ks_mode_live() -> int { give back 2 }
+task ks_mode_done() -> int { give back 3 }
+
+-- ---------------------------------------------------------------- tables
+
+task ks_geti(h: int, i: int) -> int { give back array_get(h, i).to_int() }
+task ks_seti(h: int, i: int, v: int) -> void { array_set(h, i, word_from_int(v)) }
+
+task ks_new_ito(show: Kamishibai, o: Offering, mode: int) -> Ito {
+    pilot owner = array_new()
+    array_push(owner, "-1")
+    give back Ito { show: show, o: o, mode: mode, path: "/", query: "", root: -1, k_name: array_new(), k_key: array_new(), k_parent: array_new(), k_depth: array_new(), k_alive: array_new(), k_queued: array_new(), k_card: array_new(), k_next: array_new(), k_slots: array_new(), k_gifts: array_new(), k_kids: array_new(), k_seen: array_new(), k_wrap: array_new(), k_debut: array_new(), k_drawn: array_new(), queue: array_new(), qpos: 0, drawn: array_new(), current: -1, stack: array_new(), gen: 0, autokeys: array_new(), panel_child: -1, cue_koma: -1, cue_name: "", cue_value: "", cue_key: "", cue_op: -1, next_node: 1, owner: owner, patches: array_new(), seq: 0, last_frame: "", frames: array_new(), root_html: "", title: show.title, error: "", released: false }
+}
+
+task ks_new_koma(ito: Ito, name: word, keyw: word, parent: int) -> int {
+    pilot id = array_len(ito.k_name)
+    array_push(ito.k_name, name)
+    array_push(ito.k_key, keyw)
+    array_push(ito.k_parent, word_from_int(parent))
+    pilot mut depth = 0
+    if parent >= 0 { depth = ks_geti(ito.k_depth, parent) + 1 }
+    array_push(ito.k_depth, word_from_int(depth))
+    array_push(ito.k_alive, "1")
+    array_push(ito.k_queued, "0")
+    array_push(ito.k_card, "-1")
+    array_push(ito.k_next, "-1")
+    array_push(ito.k_slots, word_from_int(array_new()))
+    array_push(ito.k_gifts, word_from_int(array_new()))
+    array_push(ito.k_kids, word_from_int(array_new()))
+    array_push(ito.k_seen, "-1")
+    array_push(ito.k_wrap, "-1")
+    array_push(ito.k_debut, "1")
+    array_push(ito.k_drawn, "0")
+    give back id
+}
+
+-- Put a koma on the queue to be drawn (once per turn).
+task ks_enqueue(ito: Ito, id: int) -> void {
+    if id < 0 or id >= array_len(ito.k_name) { give back }
+    if array_get(ito.k_alive, id) == "0" { give back }
+    if array_get(ito.k_queued, id) == "1" { give back }
+    array_set(ito.k_queued, id, "1")
+    array_push(ito.queue, word_from_int(id))
+}
+
+-- Release a koma's tables. Its kids go with it.
+task ks_drop_koma(ito: Ito, id: int) -> void {
+    if array_get(ito.k_alive, id) == "0" { give back }
+    array_set(ito.k_alive, id, "0")
+    pilot kids = ks_geti(ito.k_kids, id)
+    pilot mut i = 1
+    repeat while i < array_len(kids) {
+        ks_drop_koma(ito, array_get(kids, i).to_int())
+        i += 2
+    }
+    array_release(kids)
+    array_release(ks_geti(ito.k_slots, id))
+    array_release(ks_geti(ito.k_gifts, id))
+    pilot card = ks_geti(ito.k_card, id)
+    if card >= 0 { array_release(card) }
+    pilot nxt = ks_geti(ito.k_next, id)
+    if nxt >= 0 { array_release(nxt) }
+    array_set(ito.k_card, id, "-1")
+    array_set(ito.k_next, id, "-1")
+}
+
+-- Mark a koma as leaving: it gets one last run with the "curtain" cue,
+-- then its tables are released.
+task ks_leave(ito: Ito, id: int) -> void {
+    if array_get(ito.k_alive, id) != "1" { give back }
+    array_set(ito.k_alive, id, "2")
+    array_set(ito.k_queued, id, "0")
+    ks_enqueue(ito, id)
+}
+
+task ks_release_ito(ito: Ito) -> void {
+    if ito.released { give back }
+    ito.released = true
+    for each i in 0..array_len(ito.k_name) { ks_drop_koma(ito, i) }
+    array_release(ito.k_name)
+    array_release(ito.k_key)
+    array_release(ito.k_parent)
+    array_release(ito.k_depth)
+    array_release(ito.k_alive)
+    array_release(ito.k_queued)
+    array_release(ito.k_card)
+    array_release(ito.k_next)
+    array_release(ito.k_slots)
+    array_release(ito.k_gifts)
+    array_release(ito.k_kids)
+    array_release(ito.k_seen)
+    array_release(ito.k_wrap)
+    array_release(ito.k_debut)
+    array_release(ito.k_drawn)
+    array_release(ito.queue)
+    array_release(ito.drawn)
+    array_release(ito.stack)
+    array_release(ito.autokeys)
+    array_release(ito.owner)
+    array_release(ito.patches)
+    array_release(ito.frames)
+}
+
+-- ---------------------------------------------------------------- cards
+-- A card is a word array of ops, four words each: kind, a, b, c.
+--   "<" open element   a=tag        b=key       c=node id
+--   "@" attribute      a=name       b=value
+--   "!" cue            a=event type b=cue name  c=key filter (keydown)
+--   "t" text           a=text
+--   "r" raw html       a=html
+--   "p" panel (child)  a=koma name  b=key       c=node id
+--   ">" close
+
+task ks_op_count(card: int) -> int { give back array_len(card) / 4 }
+task ks_op(card: int, i: int, f: int) -> word { give back array_get(card, i * 4 + f) }
+task ks_op_set(card: int, i: int, f: int, v: word) -> void { array_set(card, i * 4 + f, v) }
+
+task ks_push_op(card: int, kind: word, a: word, b: word, c: word) -> int {
+    array_push(card, kind)
+    array_push(card, a)
+    array_push(card, b)
+    array_push(card, c)
+    give back array_len(card) / 4 - 1
+}
+
+-- Index of the close that matches the open at `i`.
+task ks_close_of(card: int, i: int) -> int {
+    pilot n = ks_op_count(card)
+    pilot mut depth = 0
+    pilot mut j = i
+    repeat while j < n {
+        pilot kind = ks_op(card, j, 0)
+        if kind == "<" or kind == "p" { depth += 1 }
+        else if kind == ">" {
+            depth -= 1
+            if depth == 0 { give back j }
+        }
+        j += 1
+    }
+    give back n
+}
+
+-- Op indices of the children of the open at `i` (-1 = the card's top level).
+task ks_children(card: int, i: int) -> List<int> {
+    pilot mut out: List<int> = []
+    pilot n = ks_op_count(card)
+    pilot mut j = i + 1
+    repeat while j < n {
+        pilot kind = ks_op(card, j, 0)
+        if kind == ">" { give back out }
+        if kind == "<" or kind == "p" {
+            out.push(j)
+            j = ks_close_of(card, j) + 1
+        } else {
+            if kind == "t" or kind == "r" { out.push(j) }
+            j += 1
+        }
+    }
+    give back out
+}
+
+-- Find the open op that carries node id `id`, or -1.
+task ks_find_node(card: int, id: word) -> int {
+    for each i in 0..ks_op_count(card) {
+        pilot kind = ks_op(card, i, 0)
+        if (kind == "<" or kind == "p") and ks_op(card, i, 3) == id { give back i }
+    }
+    give back -1
+}
+
+-- ---------------------------------------------------------------- the koma API
+
+task koma_name(k: Koma) -> word { give back array_get(k.ito.k_name, k.id) }
+task koma_key(k: Koma) -> word { give back array_get(k.ito.k_key, k.id) }
+task koma_id(k: Koma) -> int { give back k.id }
+task koma_ito(k: Koma) -> Ito { give back k.ito }
+
+-- True on a koma's first draw (Blazor's OnInitialized).
+task debut(k: Koma) -> bool { give back array_get(k.ito.k_debut, k.id) == "1" }
+
+task ks_card_of(k: Koma) -> int { give back ks_geti(k.ito.k_next, k.id) }
+
+task ks_drawing(k: Koma, what: word) -> bool {
+    if k.ito.current != k.id or ks_card_of(k) < 0 {
+        say "kamishibai: " + what + " outside a draw of koma '" + koma_name(k) + "' (ignored)"
+        give back false
+    }
+    give back true
+}
+
+task ks_top(k: Koma) -> int {
+    pilot n = array_len(k.ito.stack)
+    if n == 0 { give back -1 }
+    give back array_get(k.ito.stack, n - 1).to_int()
+}
+
+-- Open an element. Close it with shut(k).
+task el(k: Koma, tag: word) -> void {
+    if not ks_drawing(k, "el") { give back }
+    pilot at = ks_push_op(ks_card_of(k), "<", tag.to_lower(), "", "")
+    array_push(k.ito.stack, word_from_int(at))
+}
+
+-- Close the element (or panel) opened last.
+task shut(k: Koma) -> void {
+    if not ks_drawing(k, "shut") { give back }
+    pilot n = array_len(k.ito.stack)
+    if n == 0 {
+        say "kamishibai: shut with nothing open in koma '" + koma_name(k) + "' (ignored)"
+        give back
+    }
+    ks_stack_pop(k.ito)
+    ks_push_op(ks_card_of(k), ">", "", "", "")
+}
+
+task ks_stack_pop(ito: Ito) -> void {
+    pilot old = ito.stack
+    pilot fresh = array_new()
+    pilot keep = array_len(old) - 1
+    for each i in 0..keep { array_push(fresh, array_get(old, i)) }
+    array_release(old)
+    ito.stack = fresh
+}
+
+-- True when an attribute or cue can attach to the element just opened.
+task ks_attachable(k: Koma, what: word) -> bool {
+    if not ks_drawing(k, what) { give back false }
+    pilot top = ks_top(k)
+    if top < 0 or ks_op(ks_card_of(k), top, 0) != "<" {
+        say "kamishibai: " + what + " needs an open element in koma '" + koma_name(k) + "' (ignored)"
+        give back false
+    }
+    -- attributes go before the first child
+    pilot card = ks_card_of(k)
+    pilot last = ks_op_count(card) - 1
+    pilot lk = ks_op(card, last, 0)
+    if last != top and lk != "@" and lk != "!" {
+        say "kamishibai: " + what + " after children in koma '" + koma_name(k) + "' (put it right after el)"
+        give back false
+    }
+    give back true
+}
+
+task attr(k: Koma, name: word, value: word) -> void {
+    if not ks_attachable(k, "attr") { give back }
+    pilot lower = name.to_lower()
+    if lower.starts_with("on") or lower.starts_with("data-ks") {
+        say "kamishibai: attribute '" + name + "' is reserved; use cue(k, ...) for events"
+        give back
+    }
+    ks_push_op(ks_card_of(k), "@", lower, value, "")
+}
+
+-- class="..." (call once per element; join several names with spaces).
+task cls(k: Koma, names: word) -> void { attr(k, "class", names) }
+
+-- A list key for the element just opened: lists keyed this way keep their
+-- DOM nodes (and focus, and scroll) when items move.
+task key(k: Koma, keyw: word) -> void {
+    if not ks_attachable(k, "key") { give back }
+    ks_op_set(ks_card_of(k), ks_top(k), 2, keyw)
+}
+
+-- Text, HTML-escaped. Empty text draws nothing.
+task ink(k: Koma, text: word) -> void {
+    if not ks_drawing(k, "ink") { give back }
+    if text == "" { give back }
+    pilot card = ks_card_of(k)
+    pilot last = ks_op_count(card) - 1
+    if last >= 0 and ks_op(card, last, 0) == "t" {
+        ks_op_set(card, last, 1, ks_op(card, last, 1) + text)
+        give back
+    }
+    ks_push_op(card, "t", text, "", "")
+}
+
+-- HTML you trust, unescaped. Anything a visitor typed must go through ink.
+task ink_raw(k: Koma, html: word) -> void {
+    if not ks_drawing(k, "ink_raw") { give back }
+    if html == "" { give back }
+    ks_push_op(ks_card_of(k), "r", html, "", "")
+}
+
+-- <tag>text</tag> in one go.
+task el_ink(k: Koma, tag: word, text: word) -> void {
+    el(k, tag)
+    ink(k, text)
+    shut(k)
+}
+
+task ks_dom_event(kind: word) -> word {
+    pilot e = kind.to_lower()
+    if e == "focus" { give back "focusin" }
+    if e == "blur" { give back "focusout" }
+    give back e
+}
+
+-- When `event` happens on the element just opened, draw this koma again
+-- with cued(k, name) true. Events: click, dblclick, input, change, submit,
+-- keydown, focus, blur.
+task cue(k: Koma, event: word, name: word) -> void {
+    if not ks_attachable(k, "cue") { give back }
+    ks_push_op(ks_card_of(k), "!", ks_dom_event(event), name, "")
+}
+
+-- Like cue on keydown, but only for one key ("Enter", "Escape", "a", ...).
+task cue_key(k: Koma, key_name: word, name: word) -> void {
+    if not ks_attachable(k, "cue_key") { give back }
+    ks_push_op(ks_card_of(k), "!", "keydown", name, key_name)
+}
+
+-- True while drawing because of the cue `name` (or "curtain" when the
+-- koma is leaving the page).
+task cued(k: Koma, name: word) -> bool {
+    give back k.ito.cue_koma == k.id and k.ito.cue_name == name
+}
+
+-- The value the browser sent with the cue: an input's text, "true"/"false"
+-- for checkboxes, the key for keydown, the urlencoded form for submit.
+task cued_value(k: Koma) -> word {
+    if k.ito.cue_koma != k.id { give back "" }
+    give back k.ito.cue_value
+}
+
+-- The list key of the element the cue came from (or its nearest keyed
+-- ancestor in this koma).
+task cued_key(k: Koma) -> word {
+    if k.ito.cue_koma != k.id { give back "" }
+    give back k.ito.cue_key
+}
+
+-- ---------------------------------------------------------------- state
+
+task ks_slot_find(h: int, name: word) -> int {
+    pilot mut i = 0
+    pilot n = array_len(h)
+    repeat while i < n {
+        if array_get(h, i) == name { give back i + 1 }
+        i += 2
+    }
+    give back -1
+}
+
+task ks_slots_of(k: Koma) -> int { give back ks_geti(k.ito.k_slots, k.id) }
+
+task ks_hold(k: Koma, name: word, init: word) -> word {
+    pilot h = ks_slots_of(k)
+    pilot at = ks_slot_find(h, name)
+    if at >= 0 { give back array_get(h, at) }
+    array_push(h, name)
+    array_push(h, init)
+    give back init
+}
+
+task ks_stir(k: Koma, name: word, value: word) -> void {
+    pilot h = ks_slots_of(k)
+    pilot at = ks_slot_find(h, name)
+    if at >= 0 {
+        if array_get(h, at) == value { give back }
+        array_set(h, at, value)
+    } else {
+        array_push(h, name)
+        array_push(h, value)
+    }
+    -- a koma stirring itself mid-draw keeps drawing with the new value
+    if k.ito.current != k.id { ks_enqueue(k.ito, k.id) }
+}
+
+-- State: hold_* gives back the current value (storing `init` the first
+-- time), stir_* writes it, redraws the koma if it changed, and gives the
+-- value back.
+task hold_word(k: Koma, name: word, init: word) -> word { give back ks_hold(k, name, init) }
+task hold_int(k: Koma, name: word, init: int) -> int { give back ks_hold(k, name, word_from_int(init)).to_int() }
+task hold_bool(k: Koma, name: word, init: bool) -> bool {
+    pilot mut w = "false"
+    if init { w = "true" }
+    give back ks_hold(k, name, w) == "true"
+}
+
+task stir_word(k: Koma, name: word, value: word) -> word {
+    ks_stir(k, name, value)
+    give back value
+}
+task stir_int(k: Koma, name: word, value: int) -> int {
+    ks_stir(k, name, word_from_int(value))
+    give back value
+}
+task stir_bool(k: Koma, name: word, value: bool) -> bool {
+    pilot mut w = "false"
+    if value { w = "true" }
+    ks_stir(k, name, w)
+    give back value
+}
+
+-- Word lists, kept in one slot as lines (a word must not contain "\n").
+task hold_words(k: Koma, name: word) -> List<word> {
+    give back ks_lines(ks_hold(k, name, ""))
+}
+task stir_words(k: Koma, name: word, items: List<word>) -> void {
+    pilot mut joined = ""
+    for each i in 0..items.length() {
+        if i > 0 { joined = joined + "\n" }
+        joined = joined + items[i]
+    }
+    if items.length() > 0 { joined = joined + "\n" }
+    ks_stir(k, name, joined)
+}
+
+task ks_lines(text: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot n = text.length()
+    pilot mut start = 0
+    for each i in 0..n {
+        if text.char_at(i) == "\n" {
+            out.push(text.substring(start, i - start))
+            start = i + 1
+        }
+    }
+    if start < n { out.push(text.substring(start, n - start)) }
+    give back out
+}
+
+-- Two-way binding: the element just opened (an <input>, <textarea>) shows
+-- state `name`, and typing writes it back. No cue needed.
+task bind(k: Koma, name: word) -> void {
+    if not ks_attachable(k, "bind") { give back }
+    pilot value = ks_hold(k, name, "")
+    ks_push_op(ks_card_of(k), "@", "value", value, "")
+    ks_push_op(ks_card_of(k), "!", "input", "__bind:" + name, "")
+}
+
+-- A checkbox bound to bool state `name`.
+task bind_check(k: Koma, name: word) -> void {
+    if not ks_attachable(k, "bind_check") { give back }
+    if ks_hold(k, name, "false") == "true" { ks_push_op(ks_card_of(k), "@", "checked", "", "") }
+    ks_push_op(ks_card_of(k), "!", "change", "__check:" + name, "")
+}
+
+-- ---------------------------------------------------------------- panels and gifts
+
+task ks_autokey(ito: Ito, name: word) -> word {
+    pilot h = ito.autokeys
+    pilot at = ks_slot_find(h, name)
+    if at < 0 {
+        array_push(h, name)
+        array_push(h, "1")
+        give back "~0"
+    }
+    pilot n = array_get(h, at).to_int()
+    array_set(h, at, word_from_int(n + 1))
+    give back "~" + word_from_int(n)
+}
+
+task ks_kid(ito: Ito, parent: int, name: word, keyw: word) -> int {
+    pilot kids = ks_geti(ito.k_kids, parent)
+    pilot want = name + "\t" + keyw
+    pilot mut i = 0
+    repeat while i < array_len(kids) {
+        if array_get(kids, i) == want {
+            pilot id = array_get(kids, i + 1).to_int()
+            if array_get(ito.k_alive, id) == "1" { give back id }
+        }
+        i += 2
+    }
+    give back -1
+}
+
+-- Draw a child koma here. Give it gifts (gift_int, ...) right after, then
+-- shut(k). `keyw` keeps the child's state when lists move ("" = by order).
+task panel(k: Koma, name: word, keyw: word) -> void {
+    if not ks_drawing(k, "panel") { give back }
+    pilot ito = k.ito
+    pilot mut kk = keyw
+    if kk == "" { kk = ks_autokey(ito, name) }
+    pilot mut child = ks_kid(ito, k.id, name, kk)
+    if child < 0 {
+        child = ks_new_koma(ito, name, kk, k.id)
+        pilot kids = ks_geti(ito.k_kids, k.id)
+        array_push(kids, name + "\t" + kk)
+        array_push(kids, word_from_int(child))
+        ks_enqueue(ito, child)
+    }
+    ks_seti(ito.k_seen, child, ito.gen)
+    pilot at = ks_push_op(ks_card_of(k), "p", name, kk, "")
+    array_push(ito.stack, word_from_int(at))
+    ito.panel_child = child
+}
+
+task ks_gift(k: Koma, name: word, value: word) -> void {
+    if not ks_drawing(k, "gift") { give back }
+    pilot top = ks_top(k)
+    if top < 0 or ks_op(ks_card_of(k), top, 0) != "p" {
+        say "kamishibai: gift '" + name + "' needs an open panel in koma '" + koma_name(k) + "' (ignored)"
+        give back
+    }
+    pilot ito = k.ito
+    pilot child = ito.panel_child
+    pilot h = ks_geti(ito.k_gifts, child)
+    pilot at = ks_slot_find(h, name)
+    if at >= 0 {
+        if array_get(h, at) == value { give back }
+        array_set(h, at, value)
+    } else {
+        array_push(h, name)
+        array_push(h, value)
+    }
+    ks_enqueue(ito, child)
+}
+
+task gift_word(k: Koma, name: word, value: word) -> void { ks_gift(k, name, value) }
+task gift_int(k: Koma, name: word, value: int) -> void { ks_gift(k, name, word_from_int(value)) }
+task gift_bool(k: Koma, name: word, value: bool) -> void {
+    pilot mut w = "false"
+    if value { w = "true" }
+    ks_gift(k, name, w)
+}
+
+-- Inside the child: the gift its parent gave, or `fallback`.
+task gifted_word(k: Koma, name: word, fallback: word) -> word {
+    pilot h = ks_geti(k.ito.k_gifts, k.id)
+    pilot at = ks_slot_find(h, name)
+    if at < 0 { give back fallback }
+    give back array_get(h, at)
+}
+task gifted_int(k: Koma, name: word, fallback: int) -> int {
+    give back gifted_word(k, name, word_from_int(fallback)).to_int()
+}
+task gifted_bool(k: Koma, name: word, fallback: bool) -> bool {
+    pilot mut w = "false"
+    if fallback { w = "true" }
+    give back gifted_word(k, name, w) == "true"
+}
+
+-- ---------------------------------------------------------------- the page
+
+-- The page's query string value for `name` ("" when absent). `+` reads as
+-- a space; %XX escapes stay as sent in 0.1.
+task scene_query(k: Koma, name: word) -> word {
+    pilot q = k.ito.query
+    pilot parts = ks_split(q, "&")
+    for each i in 0..parts.length() {
+        pilot p = parts[i]
+        if p == name { give back "" }
+        if p.starts_with(name + "=") {
+            give back p.substring(name.length() + 1, p.length() - name.length() - 1).replace("+", " ")
+        }
+    }
+    give back ""
+}
+
+-- The path this scene was opened at.
+task scene_path(k: Koma) -> word { give back k.ito.path }
+
+-- Set the browser tab's title.
+task stage_title(k: Koma, title: word) -> void {
+    if k.ito.title == title { give back }
+    k.ito.title = title
+    array_push(k.ito.patches, "[\"T\"," + ks_json_word(title) + "]")
+}
+
+task ks_split(text: word, sep: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot n = text.length()
+    if n == 0 { give back out }
+    pilot mut start = 0
+    for each i in 0..n {
+        if text.char_at(i) == sep {
+            out.push(text.substring(start, i - start))
+            start = i + 1
+        }
+    }
+    out.push(text.substring(start, n - start))
+    give back out
+}
+
+-- ---------------------------------------------------------------- escaping
+
+task ks_html(text: word) -> word {
+    pilot n = text.length()
+    pilot out = word_builder::with_capacity(n + 16)
+    for each i in 0..n {
+        pilot ch = text.char_at(i)
+        if ch == "&" { word_builder::append(out, "&amp;") }
+        else if ch == "<" { word_builder::append(out, "&lt;") }
+        else if ch == ">" { word_builder::append(out, "&gt;") }
+        else if ch == "\"" { word_builder::append(out, "&quot;") }
+        else if ch == "'" { word_builder::append(out, "&#39;") }
+        else { word_builder::append(out, ch) }
+    }
+    give back word_builder::finish(out)
+}
+
+task ks_json_word(text: word) -> word {
+    pilot n = text.length()
+    pilot out = word_builder::with_capacity(n + 8)
+    word_builder::append(out, "\"")
+    for each i in 0..n {
+        pilot ch = text.char_at(i)
+        if ch == "\"" { word_builder::append(out, "\\\"") }
+        else if ch == "\\" { word_builder::append(out, "\\\\") }
+        else if ch == "\n" { word_builder::append(out, "\\n") }
+        else if ch == "\r" { word_builder::append(out, "\\r") }
+        else if ch == "\t" { word_builder::append(out, "\\t") }
+        else if ch == "<" { word_builder::append(out, "\\u003c") }
+        else { word_builder::append(out, ch) }
+    }
+    word_builder::append(out, "\"")
+    give back word_builder::finish(out)
+}

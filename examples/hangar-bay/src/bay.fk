@@ -1,0 +1,192 @@
+-- The hangar bay: a counter, a sortie list and a pilot roster search,
+-- all live over one WebSocket.
+use akuma::{Akuma, Offering, summon, seal, ritual_name, reply_text}
+use kamishibai::{Koma, kamishibai_on, kamishibai_title, kamishibai_head, scene, kamishibai_rite, perform, act, acting}
+use kamishibai::{koma_name, el, shut, attr, cls, key, ink, el_ink, cue, cue_key, cued, cued_key, hold_int, stir_int, hold_word, stir_word, hold_words, stir_words, bind, panel, gift_int, gift_word, gifted_int, gifted_word, stage_title}
+
+task build_app() -> Akuma {
+    pilot app = summon()
+    seal(app, "secure_headers")
+    pilot show = kamishibai_on(app)
+    kamishibai_title(show, "hangar bay")
+    kamishibai_head(show, "<style>body\{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:2rem auto;padding:0 1rem;background:#14121f;color:#f3e9ff\}a\{color:#ff8fd8\}nav a\{margin-right:1rem\}button\{background:#ff64c8;color:#14121f;border:0;border-radius:6px;padding:.3rem .8rem;font:inherit;cursor:pointer\}input\{font:inherit;padding:.3rem .5rem;border-radius:6px;border:1px solid #5b4b7a;background:#1f1b30;color:inherit\}.card\{border:1px solid #3a3052;border-radius:10px;padding:.8rem 1rem;margin:.8rem 0\}li\{margin:.3rem 0\}.dim\{opacity:.6\}</style>")
+    scene(show, "/", "bay")
+    scene(show, "/sorties", "sorties")
+    scene(show, "/roster", "roster")
+    give back app
+}
+
+task switchboard(o: Offering) -> void {
+    if kamishibai_rite(o) {
+        pilot ito = perform(o)
+        repeat while act(ito) { stage(acting(ito)) }
+        give back
+    }
+}
+
+task stage(k: Koma) -> void {
+    when koma_name(k) {
+        "bay" -> { bay(k) }
+        "sorties" -> { sorties(k) }
+        "roster" -> { roster(k) }
+        "nav" -> { nav(k) }
+        "gauge" -> { gauge(k) }
+        "pilot_row" -> { pilot_row(k) }
+    }
+}
+
+task nav(k: Koma) -> void {
+    el(k, "nav")
+    el(k, "a")
+    attr(k, "href", "/")
+    ink(k, "bay")
+    shut(k)
+    el(k, "a")
+    attr(k, "href", "/sorties")
+    ink(k, "sorties")
+    shut(k)
+    el(k, "a")
+    attr(k, "href", "/roster")
+    ink(k, "roster")
+    shut(k)
+    shut(k)
+}
+
+-- A reusable gauge: the parent gives a name and a start.
+task gauge(k: Koma) -> void {
+    pilot mut fuel = hold_int(k, "fuel", gifted_int(k, "start", 50))
+    if cued(k, "refuel") and fuel < 100 { fuel = stir_int(k, "fuel", fuel + 10) }
+    if cued(k, "burn") and fuel > 0 { fuel = stir_int(k, "fuel", fuel - 10) }
+    el(k, "div")
+    cls(k, "card")
+    el_ink(k, "strong", gifted_word(k, "unit", "TSF"))
+    ink(k, " fuel: " + word_from_int(fuel) + "%")
+    el(k, "div")
+    el(k, "button")
+    cue(k, "click", "burn")
+    ink(k, "burn")
+    shut(k)
+    ink(k, " ")
+    el(k, "button")
+    cue(k, "click", "refuel")
+    ink(k, "refuel")
+    shut(k)
+    shut(k)
+    shut(k)
+}
+
+task bay(k: Koma) -> void {
+    panel(k, "nav", "")
+    shut(k)
+    el_ink(k, "h1", "Hangar bay")
+    el_ink(k, "p", "Each gauge is its own koma with its own state. Click around: only the gauge you touch is redrawn.")
+    panel(k, "gauge", "takemi")
+    gift_word(k, "unit", "Takemikazuchi")
+    gift_int(k, "start", 80)
+    shut(k)
+    panel(k, "gauge", "shiranui")
+    gift_word(k, "unit", "Shiranui")
+    gift_int(k, "start", 40)
+    shut(k)
+}
+
+task sorties(k: Koma) -> void {
+    pilot mut items = hold_words(k, "items")
+    if cued(k, "add") {
+        pilot draft = hold_word(k, "draft", "").trim()
+        if draft != "" and not has_word(items, draft) {
+            items.push(draft)
+            stir_words(k, "items", items)
+        }
+        pilot cleared = stir_word(k, "draft", "")
+    }
+    if cued(k, "done") {
+        pilot gone = cued_key(k)
+        pilot mut kept: List<word> = []
+        for each i in 0..items.length() { if items[i] != gone { kept.push(items[i]) } }
+        items = kept
+        stir_words(k, "items", items)
+    }
+    panel(k, "nav", "")
+    shut(k)
+    el_ink(k, "h1", "Sorties")
+    el(k, "input")
+    attr(k, "placeholder", "new sortie, then Enter")
+    attr(k, "id", "draft")
+    bind(k, "draft")
+    cue_key(k, "Enter", "add")
+    shut(k)
+    el(k, "ul")
+    attr(k, "id", "sorties")
+    for each i in 0..items.length() {
+        el(k, "li")
+        key(k, items[i])
+        ink(k, items[i] + " ")
+        el(k, "button")
+        cue(k, "click", "done")
+        ink(k, "done")
+        shut(k)
+        shut(k)
+    }
+    shut(k)
+    if items.length() == 0 { el_ink(k, "p", "No sorties. Enjoy the quiet.") }
+    else { el_ink(k, "p", word_from_int(items.length()) + " sortie(s) planned") }
+}
+
+task pilot_names() -> List<word> {
+    pilot mut out: List<word> = []
+    out.push("Takeru Shirogane")
+    out.push("Sumika Kagami")
+    out.push("Meiya Mitsurugi")
+    out.push("Chizuru Sakaki")
+    out.push("Kei Ayamine")
+    out.push("Miki Tamase")
+    out.push("Mikoto Yoroi")
+    out.push("Yuuko Kouzuki")
+    out.push("Marimo Jinguuji")
+    out.push("Haruka Suzumiya")
+    give back out
+}
+
+task pilot_row(k: Koma) -> void {
+    el(k, "li")
+    ink(k, gifted_word(k, "name", "?"))
+    shut(k)
+}
+
+task roster(k: Koma) -> void {
+    pilot search = hold_word(k, "search", "")
+    if search == "" { stage_title(k, "roster") }
+    else { stage_title(k, "roster: " + search) }
+    panel(k, "nav", "")
+    shut(k)
+    el_ink(k, "h1", "Roster")
+    el(k, "input")
+    attr(k, "placeholder", "search pilots")
+    attr(k, "id", "search")
+    bind(k, "search")
+    shut(k)
+    el(k, "ul")
+    attr(k, "id", "roster")
+    pilot names = pilot_names()
+    pilot needle = search.to_lower()
+    pilot mut shown = 0
+    for each i in 0..names.length() {
+        if needle == "" or names[i].to_lower().contains(needle) {
+            panel(k, "pilot_row", names[i])
+            gift_word(k, "name", names[i])
+            shut(k)
+            shown += 1
+        }
+    }
+    shut(k)
+    el(k, "p")
+    cls(k, "dim")
+    ink(k, word_from_int(shown) + " of " + word_from_int(names.length()) + " pilots")
+    shut(k)
+}
+
+task has_word(items: List<word>, w: word) -> bool {
+    for each i in 0..items.length() { if items[i] == w { give back true } }
+    give back false
+}

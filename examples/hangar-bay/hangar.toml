@@ -1,0 +1,15 @@
+[project]
+name = "hangar-bay"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.fk"
+
+[modules]
+bay = "src/bay.fk"
+
+[tests]
+bay = "tests/bay_test.fk"
+
+[dependencies]
+akuma = "^0.9.0"
+kamishibai = { path = "../.." }

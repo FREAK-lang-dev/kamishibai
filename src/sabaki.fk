@@ -1,0 +1,348 @@
+-- kamishibai::sabaki (捌き, the handling of the cards): turning cards into
+-- HTML, comparing a koma's new card with the one on stage, and writing
+-- the difference as patches.
+--
+-- Patch frames (JSON, server to browser):
+--   ["h", id, html]          replace the children of node id (0 = #ks-root)
+--   ["a", id, name, value]   set an attribute
+--   ["ra", id, name]         remove an attribute
+--   ["x", id, index, text]   set the text of child node `index` of id
+--   ["n", id, html]          append new children to id
+--   ["r", id]                remove node id
+--   ["k", id, [ids...]]      put id's children in this order
+--   ["T", title]             set document.title
+use self::kami::{Ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_children, ks_close_of, ks_html, ks_json_word, ks_kid}
+
+task ks_void_tag(tag: word) -> bool {
+    give back tag == "input" or tag == "br" or tag == "img" or tag == "hr" or tag == "meta" or tag == "link" or tag == "area" or tag == "base" or tag == "col" or tag == "embed" or tag == "source" or tag == "track" or tag == "wbr"
+}
+
+task ks_new_node(ito: Ito, koma: int) -> word {
+    pilot id = ito.next_node
+    ito.next_node = id + 1
+    array_push(ito.owner, word_from_int(koma))
+    give back word_from_int(id)
+}
+
+-- The node id for op `i`, giving it a new one when it has none (or when
+-- `fresh` asks for new ids because the old DOM is being thrown away).
+task ks_node_id(ito: Ito, koma: int, card: int, i: int, fresh: bool) -> word {
+    pilot have = ks_op(card, i, 3)
+    if have != "" and not fresh { give back have }
+    pilot id = ks_new_node(ito, koma)
+    ks_op_set(card, i, 3, id)
+    give back id
+}
+
+-- Move a koma's freshly drawn card on stage.
+task ks_commit(ito: Ito, koma: int) -> void {
+    pilot nxt = ks_geti(ito.k_next, koma)
+    if nxt < 0 { give back }
+    pilot old = ks_geti(ito.k_card, koma)
+    if old >= 0 { array_release(old) }
+    ks_seti(ito.k_card, koma, nxt)
+    array_set(ito.k_next, koma, "-1")
+}
+
+-- The card a koma shows: the one being drawn this turn, else the one on stage.
+task ks_show_card(ito: Ito, koma: int) -> int {
+    pilot nxt = ks_geti(ito.k_next, koma)
+    if nxt >= 0 { give back nxt }
+    give back ks_geti(ito.k_card, koma)
+}
+
+-- HTML of a koma's whole card. With `fresh`, every node gets a new id and
+-- the koma (and its kids) are committed: the browser is about to get this
+-- HTML in place of whatever it had.
+task ks_render_koma(ito: Ito, koma: int, wrap: int, fresh: bool, kids_fresh: bool, out: int) -> void {
+    if fresh {
+        ks_commit(ito, koma)
+        ks_seti(ito.k_wrap, koma, wrap)
+    }
+    pilot card = ks_geti(ito.k_card, koma)
+    if card < 0 { give back }
+    pilot kids = ks_children(card, -1)
+    for each i in 0..kids.length() { ks_render_op(ito, koma, card, kids[i], fresh, kids_fresh, out) }
+}
+
+task ks_render_op(ito: Ito, koma: int, card: int, i: int, fresh: bool, kids_fresh: bool, out: int) -> void {
+    pilot kind = ks_op(card, i, 0)
+    if kind == "t" {
+        word_builder::append(out, ks_html(ks_op(card, i, 1)))
+        give back
+    }
+    if kind == "r" {
+        word_builder::append(out, ks_op(card, i, 1))
+        give back
+    }
+    if kind == "p" {
+        pilot id = ks_node_id(ito, koma, card, i, fresh)
+        word_builder::append(out, "<ks-koma data-ks=\"" + id + "\">")
+        pilot child = ks_kid(ito, koma, ks_op(card, i, 1), ks_op(card, i, 2))
+        if child >= 0 { ks_render_koma(ito, child, id.to_int(), kids_fresh, kids_fresh, out) }
+        word_builder::append(out, "</ks-koma>")
+        give back
+    }
+    -- an element
+    pilot tag = ks_op(card, i, 1)
+    pilot id = ks_node_id(ito, koma, card, i, fresh)
+    word_builder::append(out, "<" + tag + " data-ks=\"" + id + "\"")
+    word_builder::append(out, ks_attr_text(card, i))
+    word_builder::append(out, ">")
+    if ks_void_tag(tag) { give back }
+    pilot kids = ks_children(card, i)
+    for each j in 0..kids.length() { ks_render_op(ito, koma, card, kids[j], fresh, kids_fresh, out) }
+    word_builder::append(out, "</" + tag + ">")
+}
+
+-- ` name="value"` for each attribute, plus data-ks-e for the cues.
+task ks_attr_text(card: int, i: int) -> word {
+    pilot mut text = ""
+    pilot names = ks_attr_names(card, i)
+    pilot values = ks_attr_values(card, i)
+    for each j in 0..names.length() {
+        if names[j] == "data-ks-e" {
+            text = text + " data-ks-e=\"" + values[j] + "\""
+        } else {
+            text = text + " " + names[j] + "=\"" + ks_html(values[j]) + "\""
+        }
+    }
+    give back text
+}
+
+-- Attribute names and values of the element at op `i`, with the cue list
+-- folded into one data-ks-e attribute so cues diff like attributes.
+task ks_attr_names(card: int, i: int) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot n = ks_op_count(card)
+    pilot mut j = i + 1
+    pilot mut events = false
+    repeat while j < n {
+        pilot kind = ks_op(card, j, 0)
+        if kind == "@" { out.push(ks_op(card, j, 1)) }
+        else if kind == "!" { events = true }
+        else { j = n }
+        j += 1
+    }
+    if events { out.push("data-ks-e") }
+    give back out
+}
+
+task ks_attr_values(card: int, i: int) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot n = ks_op_count(card)
+    pilot mut j = i + 1
+    pilot mut events = ""
+    repeat while j < n {
+        pilot kind = ks_op(card, j, 0)
+        if kind == "@" { out.push(ks_op(card, j, 2)) }
+        else if kind == "!" {
+            pilot e = ks_op(card, j, 1)
+            if not (" " + events + " ").contains(" " + e + " ") {
+                if events != "" { events = events + " " }
+                events = events + e
+            }
+        } else { j = n }
+        j += 1
+    }
+    if events != "" { out.push(events) }
+    give back out
+}
+
+-- ---------------------------------------------------------------- diffing
+
+task ks_patch(ito: Ito, p: word) -> void { array_push(ito.patches, p) }
+
+task ks_same_node(old: int, oi: int, nw: int, ni: int) -> bool {
+    pilot okind = ks_op(old, oi, 0)
+    if okind != ks_op(nw, ni, 0) { give back false }
+    if okind == "t" { give back true }
+    if okind == "r" { give back ks_op(old, oi, 1) == ks_op(nw, ni, 1) }
+    give back ks_op(old, oi, 1) == ks_op(nw, ni, 1) and ks_op(old, oi, 2) == ks_op(nw, ni, 2)
+}
+
+task ks_all_keyed(card: int, kids: List<int>) -> bool {
+    for each i in 0..kids.length() {
+        pilot kind = ks_op(card, kids[i], 0)
+        if kind != "<" and kind != "p" { give back false }
+        if ks_op(card, kids[i], 2) == "" { give back false }
+    }
+    give back true
+}
+
+task ks_html_of(ito: Ito, koma: int, card: int, i: int) -> word {
+    pilot out = word_builder::with_capacity(256)
+    ks_render_op(ito, koma, card, i, false, true, out)
+    give back word_builder::finish(out)
+}
+
+task ks_html_children(ito: Ito, koma: int, card: int, i: int) -> word {
+    pilot out = word_builder::with_capacity(256)
+    pilot kids = ks_children(card, i)
+    for each j in 0..kids.length() { ks_render_op(ito, koma, card, kids[j], false, true, out) }
+    give back word_builder::finish(out)
+}
+
+-- Compare two matched elements (same tag and key): attributes, then children.
+task ks_diff_node(ito: Ito, koma: int, old: int, oi: int, nw: int, ni: int) -> void {
+    pilot id = ks_op(old, oi, 3)
+    ks_op_set(nw, ni, 3, id)
+    if ks_op(nw, ni, 0) == "p" { give back }
+    pilot onames = ks_attr_names(old, oi)
+    pilot ov = ks_attr_values(old, oi)
+    pilot nn = ks_attr_names(nw, ni)
+    pilot nv = ks_attr_values(nw, ni)
+    for each j in 0..nn.length() {
+        pilot mut found = false
+        for each m in 0..onames.length() {
+            if onames[m] == nn[j] {
+                found = true
+                if ov[m] != nv[j] { ks_patch(ito, "[\"a\"," + id + "," + ks_json_word(nn[j]) + "," + ks_json_word(nv[j]) + "]") }
+            }
+        }
+        if not found { ks_patch(ito, "[\"a\"," + id + "," + ks_json_word(nn[j]) + "," + ks_json_word(nv[j]) + "]") }
+    }
+    for each m in 0..onames.length() {
+        pilot mut kept = false
+        for each j in 0..nn.length() { if nn[j] == onames[m] { kept = true } }
+        if not kept { ks_patch(ito, "[\"ra\"," + id + "," + ks_json_word(onames[m]) + "]") }
+    }
+    if ks_void_tag(ks_op(nw, ni, 1)) { give back }
+    ks_diff_children(ito, koma, old, oi, nw, ni, id)
+}
+
+-- Compare the children of two matched parents (-1 = a koma's top level,
+-- whose DOM parent is the koma's wrapper node `parent_id`).
+task ks_diff_children(ito: Ito, koma: int, old: int, oi: int, nw: int, ni: int, parent_id: word) -> void {
+    pilot okids = ks_children(old, oi)
+    pilot nkids = ks_children(nw, ni)
+    -- 1. same shape: walk pairwise
+    pilot mut same = okids.length() == nkids.length()
+    pilot mut raw = false
+    if same {
+        for each i in 0..nkids.length() {
+            if not ks_same_node(old, okids[i], nw, nkids[i]) { same = false }
+            if ks_op(nw, nkids[i], 0) == "r" { raw = true }
+        }
+    }
+    if same {
+        -- raw HTML makes DOM child indexes unknowable: replace if a text moved
+        if raw {
+            for each i in 0..nkids.length() {
+                if ks_op(nw, nkids[i], 0) == "t" and ks_op(old, okids[i], 1) != ks_op(nw, nkids[i], 1) { same = false }
+            }
+        }
+    }
+    if same {
+        for each i in 0..nkids.length() {
+            pilot kind = ks_op(nw, nkids[i], 0)
+            if kind == "t" {
+                if ks_op(old, okids[i], 1) != ks_op(nw, nkids[i], 1) {
+                    ks_patch(ito, "[\"x\"," + parent_id + "," + word_from_int(i) + "," + ks_json_word(ks_op(nw, nkids[i], 1)) + "]")
+                }
+            } else if kind == "<" or kind == "p" {
+                ks_diff_node(ito, koma, old, okids[i], nw, nkids[i])
+            }
+        }
+        give back
+    }
+    -- 2. keyed lists: keep matching nodes, add, remove, reorder
+    if okids.length() > 0 and nkids.length() > 0 and ks_all_keyed(old, okids) and ks_all_keyed(nw, nkids) {
+        pilot mut used: List<bool> = []
+        for each i in 0..okids.length() { used.push(false) }
+        pilot mut order = ""
+        for each i in 0..nkids.length() {
+            pilot mut hit = -1
+            for each m in 0..okids.length() {
+                if hit < 0 and not used[m] and ks_same_node(old, okids[m], nw, nkids[i]) { hit = m }
+            }
+            if hit >= 0 { used[hit] = true }
+        }
+        for each m in 0..okids.length() {
+            if not used[m] { ks_patch(ito, "[\"r\"," + ks_op(old, okids[m], 3) + "]") }
+        }
+        pilot mut taken: List<bool> = []
+        for each i in 0..okids.length() { taken.push(false) }
+        for each i in 0..nkids.length() {
+            pilot mut hit = -1
+            for each m in 0..okids.length() {
+                if hit < 0 and not taken[m] and ks_same_node(old, okids[m], nw, nkids[i]) { hit = m }
+            }
+            if hit >= 0 {
+                taken[hit] = true
+                ks_diff_node(ito, koma, old, okids[hit], nw, nkids[i])
+            } else {
+                ks_patch(ito, "[\"n\"," + parent_id + "," + ks_json_word(ks_html_of(ito, koma, nw, nkids[i])) + "]")
+            }
+            if i > 0 { order = order + "," }
+            order = order + ks_op(nw, nkids[i], 3)
+        }
+        ks_patch(ito, "[\"k\"," + parent_id + ",[" + order + "]]")
+        give back
+    }
+    -- 3. anything else: replace the children
+    ks_patch(ito, "[\"h\"," + parent_id + "," + ks_json_word(ks_html_children(ito, koma, nw, ni)) + "]")
+}
+
+-- Diff every koma drawn this turn against what the browser shows, parents
+-- first, commit their cards, and give back the patch frame ("" when there
+-- is nothing to say).
+task ks_commit_turn(ito: Ito) -> word {
+    pilot drawn = ito.drawn
+    pilot mut deepest = 0
+    for each i in 0..array_len(drawn) {
+        pilot d = ks_geti(ito.k_depth, array_get(drawn, i).to_int())
+        if d > deepest { deepest = d }
+    }
+    pilot levels = deepest + 1
+    for each level in 0..levels {
+        for each i in 0..array_len(drawn) {
+            pilot koma = array_get(drawn, i).to_int()
+            if ks_geti(ito.k_depth, koma) == level and array_get(ito.k_alive, koma) == "1" {
+                pilot nxt = ks_geti(ito.k_next, koma)
+                if nxt >= 0 {
+                    pilot old = ks_geti(ito.k_card, koma)
+                    pilot wrap = ks_geti(ito.k_wrap, koma)
+                    if old < 0 or wrap < 0 {
+                        -- first time on stage: only the root gets here (kids
+                        -- arrive inside their parent's HTML)
+                        if koma == ito.root {
+                            pilot out = word_builder::with_capacity(1024)
+                            ks_render_koma(ito, koma, 0, true, true, out)
+                            pilot html = word_builder::finish(out)
+                            ito.root_html = html
+                            ks_patch(ito, "[\"h\",0," + ks_json_word(html) + "]")
+                        } else {
+                            ks_commit(ito, koma)
+                        }
+                    } else {
+                        ks_diff_children(ito, koma, old, -1, nxt, -1, word_from_int(wrap))
+                        ks_commit(ito, koma)
+                    }
+                }
+            }
+        }
+    }
+    for each i in 0..array_len(drawn) { array_set(ito.k_drawn, array_get(drawn, i).to_int(), "0") }
+    array_release(ito.drawn)
+    ito.drawn = array_new()
+    if array_len(ito.patches) == 0 { give back "" }
+    pilot out = word_builder::with_capacity(256)
+    word_builder::append(out, "\{\"n\":" + word_from_int(ito.seq) + ",\"p\":[")
+    for each i in 0..array_len(ito.patches) {
+        if i > 0 { word_builder::append(out, ",") }
+        word_builder::append(out, array_get(ito.patches, i))
+    }
+    word_builder::append(out, "]\}")
+    array_release(ito.patches)
+    ito.patches = array_new()
+    give back word_builder::finish(out)
+}
+
+-- The whole page as the browser should have it now (ids included).
+task ks_stage_html(ito: Ito) -> word {
+    if ito.root < 0 { give back "" }
+    pilot out = word_builder::with_capacity(1024)
+    ks_render_koma(ito, ito.root, 0, false, false, out)
+    give back word_builder::finish(out)
+}

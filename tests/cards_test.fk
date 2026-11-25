@@ -1,0 +1,140 @@
+-- cards: komas draw, cues redraw, the diff sends only what changed.
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use akuma::{Akuma, summon, akuma_quiet}
+use self::kami::{Koma, Ito, koma_name, el, shut, attr, cls, key, ink, el_ink, cue, cue_key, cued, cued_value, cued_key, hold_int, stir_int, hold_word, stir_word, hold_words, stir_words, bind, panel, gift_int, gifted_int, debut}
+use self::butai::{kamishibai_on, scene, act, acting, ito_fake, fake_cue, fake_cue_at, fake_input, ito_html, ito_frame, ito_frames, ito_komas}
+
+task counter(k: Koma) -> void {
+    pilot mut count = hold_int(k, "count", gifted_int(k, "start", 0))
+    if cued(k, "bump") { count = stir_int(k, "count", count + 1) }
+    el(k, "p")
+    ink(k, "Count: " + word_from_int(count))
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "bump")
+    ink(k, "+1")
+    shut(k)
+}
+
+task home(k: Koma) -> void {
+    el_ink(k, "h1", "Hangar bay")
+    panel(k, "counter", "a")
+    gift_int(k, "start", 5)
+    shut(k)
+    panel(k, "counter", "b")
+    shut(k)
+}
+
+task todo(k: Koma) -> void {
+    pilot mut items = hold_words(k, "items")
+    if cued(k, "add") {
+        pilot draft = hold_word(k, "draft", "")
+        if draft != "" {
+            items.push(draft)
+            stir_words(k, "items", items)
+            pilot cleared = stir_word(k, "draft", "")
+        }
+    }
+    if cued(k, "drop") {
+        pilot gone = cued_key(k)
+        pilot mut kept: List<word> = []
+        for each i in 0..items.length() { if items[i] != gone { kept.push(items[i]) } }
+        items = kept
+        stir_words(k, "items", items)
+    }
+    el(k, "input")
+    bind(k, "draft")
+    cue_key(k, "Enter", "add")
+    shut(k)
+    el(k, "ul")
+    for each i in 0..items.length() {
+        el(k, "li")
+        key(k, items[i])
+        ink(k, items[i])
+        el(k, "button")
+        cue(k, "click", "drop")
+        ink(k, "x")
+        shut(k)
+        shut(k)
+    }
+    shut(k)
+}
+
+task stage(k: Koma) -> void {
+    when koma_name(k) {
+        "home" -> { home(k) }
+        "counter" -> { counter(k) }
+        "todo" -> { todo(k) }
+    }
+}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+task main() {
+    pilot app = summon()
+    akuma_quiet(app)
+    pilot show = kamishibai_on(app)
+    scene(show, "/", "home")
+    scene(show, "/todo", "todo")
+
+    -- first draw: the whole page in one "h" patch
+    pilot ito = ito_fake(show, "/")
+    pump(ito)
+    test_assert_int("three komas on stage", 3, ito_komas(ito))
+    pilot first = ito_html(ito)
+    test_assert("title drawn", first.contains("<h1 data-ks=\"1\">Hangar bay</h1>"))
+    test_assert("gift used as initial state", first.contains("Count: 5"))
+    test_assert("second counter starts at 0", first.contains("Count: 0"))
+    test_assert("panels are wrapped", first.contains("<ks-koma data-ks="))
+    test_assert("buttons carry their cue", first.contains("data-ks-e=\"click\""))
+    test_assert("first frame replaces the root", ito_frame(ito).starts_with("\{\"n\":0,\"p\":[[\"h\",0,"))
+
+    -- click the first counter: one text patch, nothing else
+    test_assert("cue found", fake_cue(ito, "bump", ""))
+    pump(ito)
+    test_assert("count went up", ito_html(ito).contains("Count: 6"))
+    test_assert("other counter untouched", ito_html(ito).contains("Count: 0"))
+    pilot f = ito_frame(ito)
+    test_assert("only a text patch", f.contains("[\"x\",") and f.contains("Count: 6"))
+    test_assert("no html replace for a click", not f.contains("[\"h\""))
+    test_assert_int("two frames so far", 2, ito_frames(ito))
+
+    -- todo: bind + keyed list
+    pilot t = ito_fake(show, "/todo")
+    pump(t)
+    test_assert("typing writes the bound state", fake_input(t, "draft", "Takemikazuchi"))
+    pump(t)
+    test_assert("enter adds", fake_cue(t, "add", "Enter"))
+    pump(t)
+    test_assert("item drawn", ito_html(t).contains("Takemikazuchi"))
+    test_assert("draft cleared", ito_html(t).contains("value=\"\""))
+    fake_input(t, "draft", "Shiranui")
+    pump(t)
+    fake_cue(t, "add", "Enter")
+    pump(t)
+    fake_input(t, "draft", "Fubuki")
+    pump(t)
+    fake_cue(t, "add", "Enter")
+    pump(t)
+    pilot three = ito_html(t)
+    test_assert("three items in order", three.contains("Takemikazuchi") and three.contains("Shiranui") and three.contains("Fubuki"))
+    -- dropping the middle item: a remove + reorder, no html replace
+    test_assert("drop found", fake_cue_at(t, "drop", "Shiranui", ""))
+    pump(t)
+    pilot dropped = ito_frame(t)
+    test_assert("removed by id", dropped.contains("[\"r\","))
+    test_assert("reordered", dropped.contains("[\"k\","))
+    test_assert("no html replace for a drop", not dropped.contains("[\"h\""))
+    test_assert("middle item gone", not ito_html(t).contains("Shiranui"))
+    test_assert("others kept", ito_html(t).contains("Takemikazuchi") and ito_html(t).contains("Fubuki"))
+
+    -- escaping
+    fake_input(t, "draft", "<script>alert(1)</script>")
+    pump(t)
+    fake_cue(t, "add", "Enter")
+    pump(t)
+    test_assert("text is escaped", ito_html(t).contains("&lt;script&gt;") and not ito_html(t).contains("<script>"))
+    say "cards: ok"
+}

@@ -1,0 +1,30 @@
+use std::test::{test_assert, test_assert_int}
+use akuma::{akuma_quiet}
+use self::bay::{build_app, stage}
+use kamishibai::{Ito, kamishibai_show, act, acting, ito_fake, fake_cue, fake_cue_at, fake_input, ito_html, ito_frame, ito_komas}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+task main() {
+    pilot app = build_app()
+    akuma_quiet(app)
+    -- build_app made the show first, so it is show 0
+    pilot bay = ito_fake(kamishibai_show(0), "/")
+    pump(bay)
+    test_assert("gauges drawn", ito_html(bay).contains("Takemikazuchi") and ito_html(bay).contains("fuel: 40%"))
+    fake_cue_at(bay, "refuel", "shiranui", "")
+    pump(bay)
+    test_assert("shiranui refuelled", ito_html(bay).contains("fuel: 50%"))
+    test_assert("takemi untouched", ito_html(bay).contains("fuel: 80%"))
+
+    pilot r = ito_fake(kamishibai_show(0), "/roster")
+    pump(r)
+    test_assert("ten pilots", ito_html(r).contains("10 of 10 pilots"))
+    fake_input(r, "search", "mi")
+    pump(r)
+    test_assert("filtered", ito_html(r).contains("of 10 pilots") and not ito_html(r).contains("Takeru"))
+    test_assert("title follows the search", ito_frame(r).contains("[\"T\",\"roster: mi\"]"))
+    say "bay: ok"
+}
