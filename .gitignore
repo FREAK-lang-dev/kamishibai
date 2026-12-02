@@ -4,3 +4,8 @@ examples/*/src/main
 *.o
 .freak/
 hangar.lock
+examples/*/press-check.txt
+examples/*/shrine-bin
+*.freak-run-cache
+tests/*_test
+!tests/*_test.fk

@@ -11,5 +11,5 @@ bay = "src/bay.fk"
 bay = "tests/bay_test.fk"
 
 [dependencies]
-akuma = "^0.9.0"
+akuma = "^0.10.0"
 kamishibai = { path = "../.." }

@@ -1,29 +1,39 @@
 -- kamishibai::butai (舞台, the stage): wiring a show into an akuma app,
 -- the pump loop (perform / act / acting), events from the browser, and
 -- fake itos for tests.
-use akuma::{Akuma, Offering, rite_get, ritual_name, path_of, query_word, reply_html, reply_bytes, reply_text, possess, possessed, heed, heed_kind, chant, dispel, offering_fake}
-use self::kami::{Kamishibai, Ito, Koma, kamishibai_shows, ks_new_ito, ks_new_koma, ks_enqueue, ks_drop_koma, ks_leave, ks_release_ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_find_node, ks_children, ks_slot_find, ks_html, ks_kid, ks_mode_fake, ks_mode_prerender, ks_mode_live, ks_mode_done}
+use akuma::{Akuma, Offering, kenzoku, redirect, rite_get, ritual_name, path_of, query_word, reply_html, reply_bytes, reply_text, possess, possessed, heed, heed_kind, chant, dispel, offering_fake}
+use self::kami::{Kamishibai, Ito, Koma, kamishibai_shows, ks_new_ito, ks_new_koma, ks_enqueue, ks_drop_koma, ks_leave, ks_release_ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_find_node, ks_children, ks_slot_find, ks_html, ks_kid, ks_mode_fake, ks_mode_prerender, ks_mode_live, ks_mode_done, ks_path_match, ks_json_word}
 use self::sabaki::{ks_commit_turn, ks_stage_html}
 use self::client::{ks_client_js}
 
 -- ---------------------------------------------------------------- the show
 
--- Add kamishibai to an akuma app: serves /_ks/kamishibai.js and the
--- /_ks/ito WebSocket. Then add scenes.
-task kamishibai_on(app: Akuma) -> Kamishibai {
+task kamishibai_version() -> word { give back "0.2.0" }
+
+-- Bind kamishibai to an akuma app as a kenzoku (plugin): serves
+-- /_ks/kamishibai.js and the /_ks/ito WebSocket. Then add scenes, and give
+-- it an arm in your switchboard:
+--     "kamishibai" -> { pilot ito = kamishibai_answer(o)  repeat while act(ito) { stage(acting(ito)) } }
+task kamishibai_bind(app: Akuma) -> Kamishibai {
+    kenzoku(app, "kamishibai", kamishibai_version(), "0.10")
     pilot index = kamishibai_shows.length()
     pilot show = Kamishibai { app: app, index: index, scene_paths: array_new(), scene_komas: array_new(), title: "kamishibai", head: "" }
     kamishibai_shows.push(show)
-    rite_get(app, "/_ks/kamishibai.js", "ks:js:" + word_from_int(index))
-    rite_get(app, "/_ks/ito", "ks:ito:" + word_from_int(index))
+    rite_get(app, "/_ks/kamishibai.js", "kamishibai:js:" + word_from_int(index))
+    rite_get(app, "/_ks/ito", "kamishibai:ito:" + word_from_int(index))
     give back show
 }
 
--- GET `path` shows the koma named `koma` as a whole page.
+-- The 0.1 name for kamishibai_bind.
+task kamishibai_on(app: Akuma) -> Kamishibai { give back kamishibai_bind(app) }
+
+-- GET `path` shows the koma named `koma` as a whole page. The path can
+-- capture like akuma's: "/pilots/:id", "/docs/*rest" (read them with
+-- scene_param).
 task scene(show: Kamishibai, path: word, koma: word) -> void {
     array_push(show.scene_paths, path)
     array_push(show.scene_komas, koma)
-    rite_get(show.app, path, "ks:scene:" + word_from_int(show.index))
+    rite_get(show.app, path, "kamishibai:scene:" + word_from_int(show.index))
 }
 
 -- The page title (a koma can change it with stage_title).
@@ -32,15 +42,25 @@ task kamishibai_title(show: Kamishibai, title: word) -> void { show.title = titl
 -- Extra HTML for <head>: stylesheets, fonts, a favicon.
 task kamishibai_head(show: Kamishibai, html: word) -> void { show.head = show.head + html }
 
-task ks_scene_koma(show: Kamishibai, path: word) -> word {
+-- The koma for `path`: exact scenes first, then the first pattern that
+-- matches (its captures go to `params`).
+task ks_scene_koma(show: Kamishibai, path: word, params: int) -> word {
     for each i in 0..array_len(show.scene_paths) {
         if array_get(show.scene_paths, i) == path { give back array_get(show.scene_komas, i) }
+    }
+    for each i in 0..array_len(show.scene_paths) {
+        if ks_path_match(array_get(show.scene_paths, i), path, params) { give back array_get(show.scene_komas, i) }
     }
     give back ""
 }
 
--- True for the rites kamishibai_on and scene added: hand them to perform.
-task kamishibai_rite(o: Offering) -> bool { give back ritual_name(o).starts_with("ks:") }
+-- True for the rites kamishibai_bind and scene added: hand them to
+-- kamishibai_answer (or perform). Same as ritual_kin(o) == "kamishibai".
+task kamishibai_rite(o: Offering) -> bool { give back ritual_name(o).starts_with("kamishibai:") }
+
+-- The kenzoku answer: the script file, a prerendered page, or a live
+-- thread. Run the pump on what it gives back.
+task kamishibai_answer(o: Offering) -> Ito { give back perform(o) }
 
 task ks_show_of(o: Offering) -> Kamishibai {
     pilot name = ritual_name(o)
@@ -60,7 +80,7 @@ task ks_show_of(o: Offering) -> Kamishibai {
 task perform(o: Offering) -> Ito {
     pilot show = ks_show_of(o)
     pilot name = ritual_name(o)
-    if name.starts_with("ks:js:") {
+    if name.starts_with("kamishibai:js:") {
         pilot ito = ks_new_ito(show, o, ks_mode_done())
         pilot mut js = ByteBuffer::new()
         js.write_word(ks_client_js())
@@ -68,7 +88,7 @@ task perform(o: Offering) -> Ito {
         js.release()
         give back ito
     }
-    if name.starts_with("ks:scene:") {
+    if name.starts_with("kamishibai:scene:") {
         pilot ito = ks_new_ito(show, o, ks_mode_prerender())
         ks_open_scene(ito, path_of(o), o.query)
         if ito.root < 0 {
@@ -84,6 +104,16 @@ task perform(o: Offering) -> Ito {
         ito.mode = ks_mode_done()
         give back ito
     }
+    ks_open_target(ito, wanted)
+    if ito.root < 0 {
+        dispel(o, 1008, "no scene at " + ito.path)
+        ito.mode = ks_mode_done()
+    }
+    give back ito
+}
+
+-- Open "path?query".
+task ks_open_target(ito: Ito, wanted: word) -> void {
     pilot mut path = wanted
     pilot mut query = ""
     for each i in 0..wanted.length() {
@@ -93,17 +123,15 @@ task perform(o: Offering) -> Ito {
         }
     }
     ks_open_scene(ito, path, query)
-    if ito.root < 0 {
-        dispel(o, 1008, "no scene at " + path)
-        ito.mode = ks_mode_done()
-    }
-    give back ito
 }
 
 task ks_open_scene(ito: Ito, path: word, query: word) -> void {
     ito.path = path
     ito.query = query
-    pilot koma = ks_scene_koma(ito.show, path)
+    array_release(ito.params)
+    ito.params = array_new()
+    ito.root = -1
+    pilot koma = ks_scene_koma(ito.show, path, ito.params)
     if koma == "" { give back }
     ito.root = ks_new_koma(ito, koma, "", -1)
     ks_seti(ito.k_wrap, ito.root, 0)
@@ -190,6 +218,8 @@ task act(ito: Ito) -> bool {
             pilot k = array_get(ito.queue, ito.qpos).to_int()
             ito.qpos = ito.qpos + 1
             if ks_begin_draw(ito, k) { give back true }
+        } else if ks_travel_step(ito) {
+            -- the curtain runs (or the new scene) are on the queue now
         } else {
             array_release(ito.queue)
             ito.queue = array_new()
@@ -226,6 +256,55 @@ task act(ito: Ito) -> bool {
     give back false
 }
 
+-- A pending travel, between turns. Phase 0: say goodbye (curtain runs for
+-- every koma, deepest first). Phase 1: open the new scene. Gives back true
+-- when it put work on the queue.
+task ks_travel_step(ito: Ito) -> bool {
+    if ito.travel_to == "" { give back false }
+    pilot target = ito.travel_to
+    if ito.travel_phase == 0 {
+        if ito.mode == ks_mode_prerender() {
+            redirect(ito.o, target)
+            ito.travel_to = ""
+            ito.mode = ks_mode_done()
+            ks_release_ito(ito)
+            give back true
+        }
+        pilot probe = array_new()
+        pilot mut path = target
+        for each c in 0..target.length() {
+            if path == target and target.char_at(c) == "?" { path = target.substring(0, c) }
+        }
+        pilot koma = ks_scene_koma(ito.show, path, probe)
+        array_release(probe)
+        if koma == "" {
+            -- not one of ours: a full page load
+            array_push(ito.patches, "[\"g\"," + ks_json_word(target) + "]")
+            ito.travel_to = ""
+            give back false
+        }
+        pilot mut i = array_len(ito.k_name) - 1
+        repeat while i >= 0 {
+            ks_leave(ito, i)
+            i -= 1
+        }
+        ito.travel_phase = 1
+        give back true
+    }
+    ito.travel_phase = 0
+    ito.travel_to = ""
+    array_release(ito.queue)
+    ito.queue = array_new()
+    ito.qpos = 0
+    ks_open_target(ito, target)
+    pilot mut flag = "0"
+    if ito.travel_push { flag = "1" }
+    array_push(ito.patches, "[\"u\"," + ks_json_word(target) + "," + flag + "]")
+    ito.title = ito.show.title
+    array_push(ito.patches, "[\"T\"," + ks_json_word(ito.title) + "]")
+    give back true
+}
+
 task ks_page(ito: Ito) -> word {
     pilot show = ito.show
     pilot mut target = ito.path
@@ -250,6 +329,12 @@ task ks_hear(ito: Ito, msg: word) -> void {
     pilot value = msg.substring(start, n - start)
     pilot seq = fields[1].to_int()
     if seq > ito.seq { ito.seq = seq }
+    if fields[2] == "0" and fields[3] == "__travel" {
+        -- back/forward in the browser: the address bar already moved
+        ito.travel_to = value
+        ito.travel_push = false
+        give back
+    }
     ks_dispatch(ito, fields[2].to_int(), fields[3], value)
 }
 
@@ -283,6 +368,11 @@ task ks_dispatch(ito: Ito, node: int, event: word, value: word) -> bool {
             a += 1
         }
         ks_write_slot(ito, koma, cue_name.substring(7, cue_name.length() - 7), value)
+        give back true
+    }
+    if cue_name.starts_with("__travel:") {
+        ito.travel_to = cue_name.substring(9, cue_name.length() - 9)
+        ito.travel_push = true
         give back true
     }
     if cue_name.starts_with("__check:") {

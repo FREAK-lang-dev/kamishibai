@@ -1,0 +1,790 @@
+-- kamishibai::press (版, the printing press): turns .koma templates into
+-- FREAK komas. One .koma file holds one or more komas:
+--
+--     @koma counter
+--     @hold int count = 0
+--     @cue bump { stir count = count + 1 }
+--     <p>Count: {count}</p>
+--     <button @click="bump">+1</button>
+--
+-- press_dir("komas", "src/komas.fk") writes one module with a task per koma
+-- (counter_koma) and press_stage(k), a stage that draws any of them.
+
+use std::algorithm::{array_sort_word}
+
+-- ---------------------------------------------------------------- state
+
+pilot mut pr_lines: List<word> = []
+pilot mut pr_uses: List<word> = []
+pilot mut pr_errors: List<word> = []
+pilot mut pr_komas: List<word> = []
+pilot mut pr_gift_names: List<word> = []
+pilot mut pr_gift_types: List<word> = []
+pilot mut pr_var_names: List<word> = []
+pilot mut pr_var_types: List<word> = []
+pilot mut pr_blocks: List<word> = []
+pilot mut pr_markup = ""
+pilot mut pr_file = ""
+pilot mut pr_line = 0
+pilot mut pr_markup_line = 0
+pilot mut pr_koma = ""
+pilot mut pr_code_depth = 0
+pilot mut pr_extra = 0
+pilot mut pr_from = "kamishibai"
+
+-- Where the generated module imports kamishibai from ("kamishibai").
+task press_from(prefix: word) -> void { pr_from = prefix }
+
+-- What the last press complained about, one "file:line: problem" per line.
+task press_errors() -> word {
+    pilot mut out = ""
+    for each i in 0..pr_errors.length() {
+        if i > 0 { out = out + "\n" }
+        out = out + pr_errors[i]
+    }
+    give back out
+}
+
+-- "true" / "false", for {flag} holes on bool state.
+task press_yes(b: bool) -> word {
+    if b { give back "true" }
+    give back "false"
+}
+
+task pr_err(msg: word) -> void { pr_errors.push(pr_file + ":" + word_from_int(pr_line) + ": " + msg) }
+
+task pr_emit(code: word) -> void {
+    pilot mut pad = "    "
+    for each i in 0..pr_blocks.length() + pr_extra { pad = pad + "    " }
+    pr_lines.push(pad + code)
+}
+
+-- ---------------------------------------------------------------- text helpers
+
+task pr_space(c: word) -> bool { give back c == " " or c == "\t" or c == "\n" or c == "\r" }
+
+task pr_trim(s: word) -> word {
+    pilot n = s.length()
+    pilot mut a = 0
+    repeat while a < n and pr_space(s.char_at(a)) { a += 1 }
+    pilot mut b = n
+    repeat while b > a and pr_space(s.char_at(b - 1)) { b -= 1 }
+    give back s.substring(a, b - a)
+}
+
+task pr_after(s: word, n: int) -> word { give back s.substring(n, s.length() - n) }
+
+-- The first word of `s` and the rest (trimmed).
+task pr_head(s: word) -> word {
+    pilot n = s.length()
+    pilot mut i = 0
+    repeat while i < n and not pr_space(s.char_at(i)) { i += 1 }
+    give back s.substring(0, i)
+}
+
+task pr_tail(s: word) -> word {
+    pilot h = pr_head(s)
+    give back pr_trim(pr_after(s, h.length()))
+}
+
+task pr_ident(s: word) -> bool {
+    if s.length() == 0 { give back false }
+    for each i in 0..s.length() {
+        pilot c = s.char_at(i)
+        pilot ok_char = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_".contains(c) or (i > 0 and "0123456789".contains(c))
+        if not ok_char { give back false }
+    }
+    give back true
+}
+
+-- A FREAK string literal for `s`.
+task pr_lit(s: word) -> word {
+    pilot out = word_builder::with_capacity(s.length() + 2)
+    word_builder::append(out, "\"")
+    for each i in 0..s.length() {
+        pilot c = s.char_at(i)
+        if c == "\\" { word_builder::append(out, "\\\\") }
+        else if c == "\"" { word_builder::append(out, "\\\"") }
+        else if c == "\{" { word_builder::append(out, "\\\{") }
+        else if c == "\}" { word_builder::append(out, "\\\}") }
+        else if c == "\n" { word_builder::append(out, "\\n") }
+        else if c == "\t" { word_builder::append(out, "\\t") }
+        else { word_builder::append(out, c) }
+    }
+    word_builder::append(out, "\"")
+    give back word_builder::finish(out)
+}
+
+task pr_var_type(name: word) -> word {
+    for each i in 0..pr_var_names.length() {
+        if pr_var_names[i] == name { give back pr_var_types[i] }
+    }
+    give back ""
+}
+
+-- A hole's expression as a word.
+task pr_as_word(expr: word) -> word {
+    pilot e = pr_trim(expr)
+    pilot ty = pr_var_type(e)
+    if ty == "int" { give back "word_from_int(" + e + ")" }
+    if ty == "bool" { give back "press_yes(" + e + ")" }
+    give back e
+}
+
+-- "a {x} b" as a word expression; a lone "{x}" is just x.
+task pr_word_expr(v: word) -> word {
+    pilot n = v.length()
+    pilot mut parts: List<word> = []
+    pilot mut lit = ""
+    pilot mut i = 0
+    repeat while i < n {
+        pilot c = v.char_at(i)
+        if c == "\\" and i + 1 < n and (v.char_at(i + 1) == "\{" or v.char_at(i + 1) == "\}") {
+            lit = lit + v.char_at(i + 1)
+            i += 2
+        } else if c == "\{" {
+            pilot close = pr_hole_end(v, i)
+            if close < 0 {
+                pr_err("a '\{' with no '\}' in \"" + v + "\"")
+                give back pr_lit(v)
+            }
+            if lit != "" { parts.push(pr_lit(lit)) }
+            lit = ""
+            parts.push(pr_as_word(v.substring(i + 1, close - i - 1)))
+            i = close + 1
+        } else {
+            lit = lit + c
+            i += 1
+        }
+    }
+    if lit != "" or parts.length() == 0 { parts.push(pr_lit(lit)) }
+    pilot mut out = ""
+    for each j in 0..parts.length() {
+        if j > 0 { out = out + " + " }
+        out = out + parts[j]
+    }
+    give back out
+}
+
+-- The matching '}' for the '{' at `at` (nested braces count), or -1.
+task pr_hole_end(v: word, at: int) -> int {
+    pilot mut depth = 0
+    pilot mut i = at
+    repeat while i < v.length() {
+        pilot c = v.char_at(i)
+        if c == "\{" { depth += 1 }
+        else if c == "\}" {
+            depth -= 1
+            if depth == 0 { give back i }
+        }
+        i += 1
+    }
+    give back -1
+}
+
+-- "{expr}" -> expr, anything else as written (for int/bool gifts and ?attrs).
+task pr_raw_expr(v: word) -> word {
+    pilot t = pr_trim(v)
+    if t.starts_with("\{") and t.length() >= 2 and pr_hole_end(t, 0) == t.length() - 1 { give back t.substring(1, t.length() - 2) }
+    give back t
+}
+
+-- ---------------------------------------------------------------- markup
+
+task pr_void(tag: word) -> bool {
+    pilot voids = [ "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr" ]
+    for each i in 0..voids.length() {
+        if voids[i] == tag { give back true }
+    }
+    give back false
+}
+
+task pr_events() -> List<word> {
+    give back [ "click", "dblclick", "input", "change", "submit", "keydown", "focus", "blur" ]
+}
+
+task pr_is_event(name: word) -> bool {
+    pilot evs = pr_events()
+    for each i in 0..evs.length() {
+        if evs[i] == name { give back true }
+    }
+    give back false
+}
+
+task pr_gift_type(koma: word, name: word) -> word {
+    for each i in 0..pr_gift_names.length() {
+        if pr_gift_names[i] == koma + "." + name { give back pr_gift_types[i] }
+    }
+    give back "word"
+}
+
+-- Text between tags: whitespace runs become one space; runs with a line
+-- break at either end go away.
+task pr_text(t: word) -> void {
+    pilot n = t.length()
+    pilot out = word_builder::with_capacity(n)
+    pilot mut i = 0
+    repeat while i < n {
+        pilot c = t.char_at(i)
+        if pr_space(c) {
+            pilot mut j = i
+            pilot mut broke = false
+            repeat while j < n and pr_space(t.char_at(j)) {
+                if t.char_at(j) == "\n" { broke = true }
+                j += 1
+            }
+            if not (broke and (i == 0 or j == n)) { word_builder::append(out, " ") }
+            i = j
+        } else {
+            word_builder::append(out, c)
+            i += 1
+        }
+    }
+    pilot s = word_builder::finish(out)
+    if s == "" { give back }
+    -- holes: {expr} inks, {!expr} inks raw HTML
+    pilot m = s.length()
+    pilot mut lit = ""
+    pilot mut k = 0
+    repeat while k < m {
+        pilot c = s.char_at(k)
+        if c == "\\" and k + 1 < m and (s.char_at(k + 1) == "\{" or s.char_at(k + 1) == "\}") {
+            lit = lit + s.char_at(k + 1)
+            k += 2
+        } else if c == "\{" {
+            pilot close = pr_hole_end(s, k)
+            if close < 0 {
+                pr_err("a '\{' with no '\}' in text")
+                give back
+            }
+            if lit != "" { pr_emit("ink(k, " + pr_lit(lit) + ")") }
+            lit = ""
+            pilot inner = s.substring(k + 1, close - k - 1)
+            if inner.starts_with("!") { pr_emit("ink_raw(k, " + pr_after(inner, 1) + ")") }
+            else { pr_emit("ink(k, " + pr_as_word(inner) + ")") }
+            k = close + 1
+        } else {
+            lit = lit + c
+            k += 1
+        }
+    }
+    if lit != "" { pr_emit("ink(k, " + pr_lit(lit) + ")") }
+}
+
+-- One tag starting at `at` ('<'); gives back the index after '>'.
+task pr_tag(s: word, at: int) -> int {
+    pilot n = s.length()
+    pilot mut i = at + 1
+    pilot closing = i < n and s.char_at(i) == "/"
+    if closing { i += 1 }
+    pilot mut tag = ""
+    repeat while i < n and not pr_space(s.char_at(i)) and s.char_at(i) != ">" and s.char_at(i) != "/" {
+        tag = tag + s.char_at(i)
+        i += 1
+    }
+    if closing {
+        repeat while i < n and s.char_at(i) != ">" { i += 1 }
+        if not pr_void(tag) { pr_emit("shut(k)") }
+        give back i + 1
+    }
+    -- attributes
+    pilot mut names: List<word> = []
+    pilot mut vals: List<word> = []
+    pilot mut has_val: List<bool> = []
+    pilot mut self_closed = false
+    pilot mut going = true
+    repeat while going {
+        repeat while i < n and pr_space(s.char_at(i)) { i += 1 }
+        if i >= n {
+            pr_err("<" + tag + " never ends")
+            going = false
+        } else if s.char_at(i) == ">" {
+            i += 1
+            going = false
+        } else if s.char_at(i) == "/" and i + 1 < n and s.char_at(i + 1) == ">" {
+            self_closed = true
+            i += 2
+            going = false
+        } else {
+            pilot mut name = ""
+            repeat while i < n and not pr_space(s.char_at(i)) and s.char_at(i) != "=" and s.char_at(i) != ">" and not (s.char_at(i) == "/" and i + 1 < n and s.char_at(i + 1) == ">") {
+                name = name + s.char_at(i)
+                i += 1
+            }
+            pilot mut v = ""
+            pilot mut with_v = false
+            if i < n and s.char_at(i) == "=" {
+                with_v = true
+                i += 1
+                if i < n and (s.char_at(i) == "\"" or s.char_at(i) == "'") {
+                    pilot quote = s.char_at(i)
+                    i += 1
+                    repeat while i < n and s.char_at(i) != quote {
+                        v = v + s.char_at(i)
+                        i += 1
+                    }
+                    i += 1
+                } else {
+                    repeat while i < n and not pr_space(s.char_at(i)) and s.char_at(i) != ">" {
+                        v = v + s.char_at(i)
+                        i += 1
+                    }
+                }
+            }
+            if name == "" {
+                pr_err("a stray character in <" + tag + ">")
+                i += 1
+            } else {
+                names.push(name)
+                vals.push(v)
+                has_val.push(with_v)
+            }
+        }
+    }
+    if tag.starts_with("koma:") {
+        pilot child = pr_after(tag, 5)
+        pilot mut keyx = "\"\""
+        for each a in 0..names.length() {
+            if names[a] == "@key" { keyx = pr_word_expr(vals[a]) }
+        }
+        pr_emit("panel(k, " + pr_lit(child) + ", " + keyx + ")")
+        for each a in 0..names.length() {
+            if names[a] != "@key" {
+                pilot ty = pr_gift_type(child, names[a])
+                if ty == "word" { pr_emit("gift_word(k, " + pr_lit(names[a]) + ", " + pr_word_expr(vals[a]) + ")") }
+                else { pr_emit("gift_" + ty + "(k, " + pr_lit(names[a]) + ", " + pr_raw_expr(vals[a]) + ")") }
+            }
+        }
+        if self_closed { pr_emit("shut(k)") }
+        give back i
+    }
+    pr_emit("el(k, " + pr_lit(tag) + ")")
+    for each a in 0..names.length() {
+        pilot name = names[a]
+        pilot v = vals[a]
+        if name == "@key" { pr_emit("key(k, " + pr_word_expr(v) + ")") }
+        else if name == "@bind" { pr_emit("bind(k, " + pr_lit(v) + ")") }
+        else if name == "@check" { pr_emit("bind_check(k, " + pr_lit(v) + ")") }
+        else if name == "@travel" { pr_emit("travel_link(k, " + pr_word_expr(v) + ")") }
+        else if name.starts_with("@keydown:") { pr_emit("cue_key(k, " + pr_lit(pr_after(name, 9)) + ", " + pr_lit(v) + ")") }
+        else if name.starts_with("@") {
+            pilot ev = pr_after(name, 1)
+            if pr_is_event(ev) { pr_emit("cue(k, " + pr_lit(ev) + ", " + pr_lit(v) + ")") }
+            else { pr_err("unknown directive " + name + " on <" + tag + "> (events: click dblclick input change submit keydown focus blur; also @key @bind @check @travel @keydown:Key)") }
+        }
+        else if name.starts_with("?") {
+            pr_emit("if " + pr_raw_expr(v) + " \{ attr(k, " + pr_lit(pr_after(name, 1)) + ", \"\") \}")
+        }
+        else if has_val[a] { pr_emit("attr(k, " + pr_lit(name) + ", " + pr_word_expr(v) + ")") }
+        else { pr_emit("attr(k, " + pr_lit(name) + ", \"\")") }
+    }
+    if self_closed or pr_void(tag) { pr_emit("shut(k)") }
+    give back i
+}
+
+-- Turn the markup gathered so far into el / attr / ink / shut calls.
+task pr_flush() -> void {
+    pilot s = pr_markup
+    pr_markup = ""
+    if s == "" { give back }
+    pilot keep_line = pr_line
+    pr_line = pr_markup_line
+    if pr_koma == "" {
+        if pr_trim(s) != "" { pr_err("markup before any @koma") }
+        pr_line = keep_line
+        give back
+    }
+    pilot n = s.length()
+    pilot mut i = 0
+    pilot mut text_at = 0
+    repeat while i < n {
+        if s.char_at(i) == "<" and i + 1 < n and (s.char_at(i + 1) == "/" or pr_ident(s.char_at(i + 1))) {
+            pr_text(s.substring(text_at, i - text_at))
+            i = pr_tag(s, i)
+            text_at = i
+        } else if s.char_at(i) == "<" and i + 3 < n and s.substring(i, 4) == "<!--" {
+            pr_text(s.substring(text_at, i - text_at))
+            pilot mut j = i + 4
+            repeat while j + 2 < n and s.substring(j, 3) != "-->" { j += 1 }
+            i = j + 3
+            text_at = i
+        } else {
+            i += 1
+        }
+    }
+    if text_at < n { pr_text(s.substring(text_at, n - text_at)) }
+    pr_line = keep_line
+}
+
+-- ---------------------------------------------------------------- directives
+
+task pr_close_koma() -> void {
+    pr_flush()
+    if pr_koma == "" { give back }
+    if pr_blocks.length() > 0 {
+        pr_err("@koma " + pr_koma + " ends with " + word_from_int(pr_blocks.length()) + " block(s) still open")
+        pr_blocks = []
+    }
+    pr_lines.push("}")
+    pr_lines.push("")
+    pr_koma = ""
+}
+
+task pr_hold(rest: word) -> void {
+    pilot ty = pr_head(rest)
+    pilot after = pr_tail(rest)
+    pilot mut name = pr_head(after)
+    pilot mut init = ""
+    pilot eq = pr_find(after, "=")
+    if eq >= 0 {
+        name = pr_trim(after.substring(0, eq))
+        init = pr_trim(pr_after(after, eq + 1))
+    }
+    if not pr_ident(name) {
+        pr_err("@hold needs a name: @hold int count = 0")
+        give back
+    }
+    pr_var_names.push(name)
+    pr_var_types.push(ty)
+    if ty == "int" {
+        if init == "" { init = "0" }
+        pr_emit("pilot mut " + name + " = hold_int(k, " + pr_lit(name) + ", " + init + ")")
+    } else if ty == "word" {
+        if init == "" { init = "\"\"" }
+        pr_emit("pilot mut " + name + " = hold_word(k, " + pr_lit(name) + ", " + init + ")")
+    } else if ty == "bool" {
+        if init == "" { init = "false" }
+        pr_emit("pilot mut " + name + " = hold_bool(k, " + pr_lit(name) + ", " + init + ")")
+    } else if ty == "words" {
+        pr_emit("pilot mut " + name + " = hold_words(k, " + pr_lit(name) + ")")
+    } else {
+        pr_err("@hold type is int, word, bool or words, not '" + ty + "'")
+    }
+}
+
+task pr_gift(rest: word) -> void {
+    pilot ty = pr_head(rest)
+    pilot after = pr_tail(rest)
+    pilot mut name = pr_head(after)
+    pilot mut init = ""
+    pilot eq = pr_find(after, "=")
+    if eq >= 0 {
+        name = pr_trim(after.substring(0, eq))
+        init = pr_trim(pr_after(after, eq + 1))
+    }
+    if not pr_ident(name) or not (ty == "int" or ty == "word" or ty == "bool") {
+        pr_err("@gift is @gift int|word|bool name = fallback")
+        give back
+    }
+    if init == "" {
+        if ty == "int" { init = "0" }
+        else if ty == "bool" { init = "false" }
+        else { init = "\"\"" }
+    }
+    pr_var_names.push(name)
+    pr_var_types.push(ty)
+    pr_emit("pilot " + name + " = gifted_" + ty + "(k, " + pr_lit(name) + ", " + init + ")")
+}
+
+task pr_find(s: word, c: word) -> int {
+    for each i in 0..s.length() {
+        if s.char_at(i) == c { give back i }
+    }
+    give back -1
+}
+
+-- A line of FREAK inside @cue / @code, with `stir name = expr` sugar.
+task pr_code(t: word) -> void {
+    if t.starts_with("stir ") {
+        pilot body = pr_after(t, 5)
+        pilot eq = pr_find(body, "=")
+        if eq > 0 {
+            pilot name = pr_trim(body.substring(0, eq))
+            pilot v = pr_trim(pr_after(body, eq + 1))
+            pilot ty = pr_var_type(name)
+            if ty == "int" or ty == "word" or ty == "bool" {
+                pr_emit(name + " = stir_" + ty + "(k, " + pr_lit(name) + ", " + v + ")")
+                give back
+            }
+            if ty == "words" {
+                pr_emit("stir_words(k, " + pr_lit(name) + ", " + v + ")")
+                pr_emit(name + " = hold_words(k, " + pr_lit(name) + ")")
+                give back
+            }
+            pr_err("stir " + name + ": no @hold called " + name)
+            give back
+        }
+    }
+    pr_emit(t)
+}
+
+task pr_count(s: word, c: word) -> int {
+    pilot mut n = 0
+    for each i in 0..s.length() {
+        if s.char_at(i) == c { n += 1 }
+    }
+    give back n
+}
+
+-- "@cue name { body }" or "@cue name {" (a block that ends at a lone "}").
+task pr_block_open(head: word, rest: word, kind: word) -> void {
+    pilot t = pr_trim(rest)
+    if not t.ends_with("\{") and not t.ends_with("\}") {
+        pr_err("@" + kind + " needs a '\{': @" + kind + " ... \{")
+        give back
+    }
+    pilot open_at = pr_find(t, "\{")
+    pilot inner = pr_trim(t.substring(open_at + 1, t.length() - open_at - 1))
+    pr_emit(head + " \{")
+    pr_blocks.push(kind)
+    if inner != "" {
+        -- one line: "{ body }"
+        if inner.ends_with("\}") {
+            pr_code(pr_trim(inner.substring(0, inner.length() - 1)))
+            pr_blocks.pop()
+            pr_emit("\}")
+        } else {
+            pr_err("put the rest of @" + kind + " on its own lines, ending with a lone '\}'")
+        }
+    } else {
+        pr_code_depth = 0
+    }
+}
+
+task pr_in_code() -> bool {
+    if pr_blocks.length() == 0 { give back false }
+    pilot top = pr_blocks[pr_blocks.length() - 1]
+    give back top == "cue" or top == "code"
+}
+
+task pr_directive(t: word) -> void {
+    pilot word1 = pr_head(t)
+    pilot rest = pr_tail(t)
+    if word1 == "@koma" {
+        pr_close_koma()
+        if not pr_ident(rest) {
+            pr_err("@koma needs a name made of letters, digits and _")
+            give back
+        }
+        pr_koma = rest
+        pr_var_names = []
+        pr_var_types = []
+        pr_lines.push("task " + rest + "_koma(k: Koma) -> void \{")
+        give back
+    }
+    if word1 == "@use" {
+        pr_uses.push("use " + rest)
+        give back
+    }
+    if pr_koma == "" {
+        pr_err(word1 + " before any @koma")
+        give back
+    }
+    pr_flush()
+    if word1 == "@hold" { pr_hold(rest) }
+    else if word1 == "@gift" { pr_gift(rest) }
+    else if word1 == "@title" { pr_emit("stage_title(k, " + rest + ")") }
+    else if word1 == "@cue" {
+        pilot name = pr_head(rest)
+        pr_block_open("if cued(k, " + pr_lit(name) + ")", pr_tail(rest), "cue")
+    }
+    else if word1 == "@code" {
+        if rest.starts_with("\{") { pr_block_open("if true", rest, "code") }
+        else { pr_code(rest) }
+    }
+    else if word1 == "@if" { pr_block_open("if " + pr_trim(rest.substring(0, rest.length() - 1)), "\{", "if") }
+    else if word1 == "@each" { pr_block_open("for each " + pr_trim(rest.substring(0, rest.length() - 1)), "\{", "each") }
+    else { pr_err("unknown directive " + word1 + " (have @koma @use @hold @gift @cue @code @title @if @else @each)") }
+}
+
+task pr_closer(t: word) -> void {
+    pr_flush()
+    if pr_blocks.length() == 0 {
+        pr_err("a '\}' with no open @if / @each / @cue / @code")
+        give back
+    }
+    pilot top = pr_blocks.pop()
+    if t == "\}" {
+        pr_emit("\}")
+        give back
+    }
+    -- "} @else {" / "} @else if cond {"
+    pilot rest = pr_trim(pr_after(t, 1))
+    if not rest.starts_with("@else") or not rest.ends_with("\{") or top != "if" {
+        pr_err("after '\}' only @else / @else if (on an @if)")
+        pr_emit("\}")
+        give back
+    }
+    pilot cnd = pr_trim(rest.substring(5, rest.length() - 6))
+    if cnd == "" { pr_emit("\} else \{") }
+    else if cnd.starts_with("if ") { pr_emit("\} else " + cnd + " \{") }
+    else { pr_err("@else takes 'if cond' or nothing") }
+    pr_blocks.push("if")
+}
+
+-- ---------------------------------------------------------------- driving
+
+task pr_reset() -> void {
+    pr_lines = []
+    pr_uses = []
+    pr_errors = []
+    pr_komas = []
+    pr_gift_names = []
+    pr_gift_types = []
+    pr_var_names = []
+    pr_var_types = []
+    pr_blocks = []
+    pr_markup = ""
+    pr_koma = ""
+}
+
+-- First pass: koma names and their gift types (for <koma:x gift="..."/>).
+task pr_scan(text: word) -> void {
+    pilot lines = pr_split_lines(text)
+    pilot mut koma = ""
+    for each i in 0..lines.length() {
+        pilot t = pr_trim(lines[i])
+        if t.starts_with("@koma ") {
+            koma = pr_tail(t)
+            pr_komas.push(koma)
+        } else if t.starts_with("@gift ") {
+            pilot after = pr_tail(pr_tail(t))
+            pilot mut name = pr_head(after)
+            pilot eq = pr_find(after, "=")
+            if eq >= 0 { name = pr_trim(after.substring(0, eq)) }
+            pr_gift_names.push(koma + "." + name)
+            pr_gift_types.push(pr_head(pr_tail(t)))
+        }
+    }
+}
+
+task pr_split_lines(text: word) -> List<word> {
+    pilot mut out: List<word> = []
+    pilot n = text.length()
+    pilot mut start = 0
+    for each i in 0..n {
+        if text.char_at(i) == "\n" {
+            out.push(text.substring(start, i - start))
+            start = i + 1
+        }
+    }
+    if start < n { out.push(text.substring(start, n - start)) }
+    give back out
+}
+
+task pr_file_text(name: word, text: word) -> void {
+    pr_file = name
+    pilot lines = pr_split_lines(text)
+    for each i in 0..lines.length() {
+        pr_line = i + 1
+        pilot raw = lines[i]
+        pilot t = pr_trim(raw)
+        if pr_in_code() {
+            if t == "\}" and pr_code_depth == 0 {
+                pr_blocks.pop()
+                pr_emit("\}")
+            } else {
+                pr_extra = pr_code_depth
+                if t.starts_with("\}") and pr_extra > 0 { pr_extra -= 1 }
+                pr_code_depth = pr_code_depth + pr_count(t, "\{") - pr_count(t, "\}")
+                if t != "" { pr_code(t) }
+                pr_extra = 0
+            }
+        } else if t.starts_with("@--") {
+            -- a comment
+        } else if t.starts_with("@") {
+            pr_directive(t)
+        } else if t == "\}" or (t.starts_with("\}") and pr_trim(pr_after(t, 1)).starts_with("@else")) {
+            pr_closer(t)
+        } else {
+            if pr_markup == "" { pr_markup_line = pr_line }
+            pr_markup = pr_markup + t + "\n"
+        }
+    }
+    pr_close_koma()
+}
+
+-- Press several .koma sources (names are for messages) into one module.
+-- Check press_errors() afterwards: "" means it went fine.
+task press_sources(names: List<word>, texts: List<word>) -> word {
+    pr_reset()
+    for each i in 0..texts.length() { pr_scan(texts[i]) }
+    for each i in 0..texts.length() { pr_file_text(names[i], texts[i]) }
+    pilot out = word_builder::with_capacity(4096)
+    word_builder::append(out, "-- Pressed by kamishibai from .koma files. Edit those, then press again.\n")
+    word_builder::append(out, "use " + pr_from + "::\{Koma, koma_name, koma_key, el, shut, attr, cls, key, ink, ink_raw, cue, cue_key, cued, cued_value, cued_key, debut\}\n")
+    word_builder::append(out, "use " + pr_from + "::\{hold_int, hold_word, hold_bool, hold_words, stir_int, stir_word, stir_bool, stir_words, bind, bind_check\}\n")
+    word_builder::append(out, "use " + pr_from + "::\{panel, gift_int, gift_word, gift_bool, gifted_int, gifted_word, gifted_bool, scene_query, scene_param, scene_path, stage_title, travel, travel_link, press_yes\}\n")
+    for each i in 0..pr_uses.length() { word_builder::append(out, pr_uses[i] + "\n") }
+    word_builder::append(out, "\n")
+    for each i in 0..pr_lines.length() { word_builder::append(out, pr_lines[i] + "\n") }
+    word_builder::append(out, "-- Draws a pressed koma; false when `k` isn't one of them.\n")
+    word_builder::append(out, "task press_stage(k: Koma) -> bool \{\n    when koma_name(k) \{\n")
+    for each i in 0..pr_komas.length() {
+        word_builder::append(out, "        " + pr_lit(pr_komas[i]) + " -> \{ " + pr_komas[i] + "_koma(k) \}\n")
+    }
+    word_builder::append(out, "        _ -> \{ give back false \}\n    \}\n    give back true\n\}\n")
+    give back word_builder::finish(out)
+}
+
+-- Press one .koma source.
+task press_text(name: word, text: word) -> word {
+    pilot mut names: List<word> = []
+    pilot mut texts: List<word> = []
+    names.push(name)
+    texts.push(text)
+    give back press_sources(names, texts)
+}
+
+-- Press every *.koma file in `dir` (sorted by name) into `out_file`. Gives
+-- back how many komas it wrote, or -1 (after saying what's wrong; nothing
+-- is written then).
+task press_dir(dir: word, out_file: word) -> int {
+    pilot t = fs::list_dir_checked(dir)
+    pilot mut files: List<word> = []
+    if fs::result_ok(t) {
+        for each i in 0..fs::result_count(t) {
+            pilot e = fs::result_entry(t, i)
+            if e.ends_with(".koma") { files.push(e) }
+        }
+    } else {
+        say "press: can't list " + dir + ": " + fs::result_error(t)
+        fs::result_release(t)
+        give back -1
+    }
+    fs::result_release(t)
+    -- sorted by name
+    pilot h = array_new()
+    for each f in 0..files.length() { array_push(h, files[f]) }
+    array_sort_word(h)
+    for each f in 0..files.length() { files[f] = array_get(h, f) }
+    array_release(h)
+    pilot mut names: List<word> = []
+    pilot mut texts: List<word> = []
+    for each f in 0..files.length() {
+        pilot path = dir + "/" + files[f]
+        pilot r = fs::read_ticket(path)
+        if not fs::result_ok(r) {
+            say "press: can't read " + path + ": " + fs::result_error(r)
+            fs::result_release(r)
+            give back -1
+        }
+        names.push(path)
+        texts.push(fs::result_word(r))
+        fs::result_release(r)
+    }
+    pilot code = press_sources(names, texts)
+    if pr_errors.length() > 0 {
+        say press_errors()
+        give back -1
+    }
+    pilot w = fs::write_checked(out_file, code)
+    if not fs::result_ok(w) {
+        say "press: can't write " + out_file + ": " + fs::result_error(w)
+        fs::result_release(w)
+        give back -1
+    }
+    fs::result_release(w)
+    say "press: " + word_from_int(pr_komas.length()) + " koma(s) from " + word_from_int(files.length()) + " file(s) -> " + out_file
+    give back pr_komas.length()
+}

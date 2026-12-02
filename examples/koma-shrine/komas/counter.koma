@@ -1,0 +1,8 @@
+@koma counter
+@gift int start = 0
+@hold int count = start
+@cue bump { stir count = count + 1 }
+@cue reset { stir count = start }
+<p class="count">Count: {count}</p>
+<button @click="bump">+1</button>
+<button @click="reset" ?disabled="{count == start}">reset</button>

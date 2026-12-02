@@ -1,0 +1,120 @@
+-- travel: kenzoku binding, scene captures, travel in place, prerender redirects.
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use akuma::{Offering, summon, akuma_quiet, akuma_kenzoku, ritual_kin, ritual_next, finish, offering_fake, offering_release, reply_status_of, reply_body_of, reply_header_of, reply_text}
+use self::kami::{Koma, koma_name, el, shut, ink, cue, cued, scene_param, scene_path, travel, travel_link}
+use self::kami::{Ito, Kamishibai}
+use self::butai::{kamishibai_bind, kamishibai_answer, scene, act, acting, ito_fake, fake_cue, ito_html, ito_frame, ito_komas}
+
+pilot mut curtains = 0
+
+task home(k: Koma) -> void {
+    if cued(k, "curtain") {
+        curtains += 1
+        give back
+    }
+    if cued(k, "away") { travel(k, "/nowhere?x=1") }
+    el(k, "a")
+    travel_link(k, "/pilots/7")
+    ink(k, "pilot 7")
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "away")
+    ink(k, "away")
+    shut(k)
+}
+
+task pilot_page(k: Koma) -> void {
+    if cued(k, "home") { travel(k, "/") }
+    if scene_param(k, "id") == "0" { travel(k, "/") }
+    el(k, "h1")
+    ink(k, "pilot " + scene_param(k, "id"))
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "home")
+    ink(k, "home")
+    shut(k)
+}
+
+task docs(k: Koma) -> void {
+    el(k, "p")
+    ink(k, "doc " + scene_param(k, "rest") + " at " + scene_path(k))
+    shut(k)
+}
+
+task stage(k: Koma) -> void {
+    when koma_name(k) {
+        "home" -> { home(k) }
+        "pilot" -> { pilot_page(k) }
+        "docs" -> { docs(k) }
+        _ -> { }
+    }
+}
+
+task switchboard(o: Offering) -> void {
+    when ritual_kin(o) {
+        "kamishibai" -> {
+            pilot ito = kamishibai_answer(o)
+            repeat while act(ito) { stage(acting(ito)) }
+        }
+        _ -> { reply_text(o, 200, "mine") }
+    }
+}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+task main() {
+    pilot app = summon()
+    akuma_quiet(app)
+    pilot show = kamishibai_bind(app)
+    scene(show, "/", "home")
+    scene(show, "/pilots/:id", "pilot")
+    scene(show, "/docs/*rest", "docs")
+    test_assert("bound as kenzoku", akuma_kenzoku(app).contains("kamishibai 0.2.0"))
+
+    -- captures in a prerender, through the kenzoku arm
+    pilot o = offering_fake(app, "GET", "/pilots/9", "")
+    repeat while ritual_next(o) { switchboard(o) }
+    finish(o)
+    test_assert_int("prerender ok", 200, reply_status_of(o))
+    test_assert("capture read", reply_body_of(o).contains("pilot 9"))
+    offering_release(o)
+
+    -- travel during a prerender is a redirect
+    pilot r = offering_fake(app, "GET", "/pilots/0", "")
+    repeat while ritual_next(r) { switchboard(r) }
+    finish(r)
+    test_assert_int("redirect", 303, reply_status_of(r))
+    test_assert_word("to home", "/", reply_header_of(r, "Location"))
+    offering_release(r)
+
+    -- *rest
+    pilot d = ito_fake(show, "/docs/guide/forms")
+    repeat while act(d) { stage(acting(d)) }
+    test_assert("rest capture", ito_html(d).contains("doc guide/forms at /docs/guide/forms"))
+
+    -- travel in place
+    pilot ito = ito_fake(show, "/")
+    repeat while act(ito) { stage(acting(ito)) }
+    test_assert("link href", ito_html(ito).contains("href=\"/pilots/7\""))
+    test_assert("link cue", fake_cue(ito, "__travel:/pilots/7", ""))
+    repeat while act(ito) { stage(acting(ito)) }
+    test_assert("new scene", ito_html(ito).contains("pilot 7"))
+    test_assert("old scene gone", not ito_html(ito).contains("away"))
+    test_assert_int("home curtain", 1, curtains)
+    test_assert("address bar", ito_frame(ito).contains("[\"u\",\"/pilots/7\",1]"))
+    test_assert("whole root", ito_frame(ito).contains("[\"h\",0,"))
+    test_assert_int("one koma on stage", 1, ito_komas(ito))
+
+    fake_cue(ito, "home", "")
+    repeat while act(ito) { stage(acting(ito)) }
+    test_assert("back home", ito_html(ito).contains("pilot 7</a>"))
+
+    -- a path with no scene is a normal page load
+    fake_cue(ito, "away", "")
+    repeat while act(ito) { stage(acting(ito)) }
+    test_assert("full load", ito_frame(ito).contains("[\"g\",\"/nowhere?x=1\"]"))
+    test_assert("still home", ito_html(ito).contains("away"))
+    say "travel: ok"
+}

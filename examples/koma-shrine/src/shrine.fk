@@ -1,0 +1,31 @@
+-- The koma shrine: komas pressed from komas/*.koma, served by kamishibai
+-- as an akuma kenzoku.
+use akuma::{Akuma, Offering, summon, seal, rite_get, ritual_kin, reply_text}
+use kamishibai::{Koma, koma_name, kamishibai_bind, kamishibai_answer, kamishibai_title, kamishibai_head, scene, act, acting}
+use self::komas::{press_stage}
+
+task build_app() -> Akuma {
+    pilot app = summon()
+    seal(app, "log")
+    pilot show = kamishibai_bind(app)
+    kamishibai_title(show, "Koma shrine")
+    kamishibai_head(show, "<style>body\{font:16px system-ui,sans-serif;max-width:36rem;margin:2rem auto\}nav a\{margin-right:1rem\}</style>")
+    scene(show, "/", "home")
+    scene(show, "/pilots/:id", "pilot")
+    rite_get(app, "/ping", "ping")
+    give back app
+}
+
+task stage(k: Koma) -> void {
+    if not press_stage(k) { say "no koma called " + koma_name(k) }
+}
+
+task switchboard(o: Offering) -> void {
+    when ritual_kin(o) {
+        "kamishibai" -> {
+            pilot ito = kamishibai_answer(o)
+            repeat while act(ito) { stage(acting(ito)) }
+        }
+        _ -> { reply_text(o, 200, "pong") }
+    }
+}

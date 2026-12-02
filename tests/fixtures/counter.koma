@@ -1,0 +1,6 @@
+@koma counter
+@hold int count = 0
+@cue bump { stir count = count + 1 }
+@title "Count " + word_from_int(count)
+<p class="big {tone}">Count: {count}</p>
+<button @click="bump" ?disabled="{count > 9}">+1</button>

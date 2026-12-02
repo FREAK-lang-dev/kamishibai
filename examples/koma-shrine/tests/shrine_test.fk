@@ -1,0 +1,66 @@
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use akuma::{akuma_quiet, offering_fake, offering_release, ritual_next, finish, reply_status_of, reply_body_of}
+use kamishibai::{Ito, kamishibai_show, act, acting, ito_fake, fake_cue, fake_cue_at, fake_input, ito_html, ito_frame, ito_komas, press_dir}
+use self::shrine::{build_app, stage, switchboard}
+
+task read_all(path: word) -> word {
+    pilot t = fs::read_ticket(path)
+    pilot mut text = ""
+    if fs::result_ok(t) { text = fs::result_word(t) }
+    fs::result_release(t)
+    give back text
+}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+task main() {
+    -- src/komas.fk is what komas/*.koma press into
+    pilot fresh = "press-check.txt"
+    test_assert_int("pressed", 4, press_dir("komas", fresh))
+    test_assert("komas.fk is fresh (KS_PRESS=1 freak run)", read_all(fresh) == read_all("src/komas.fk"))
+
+    pilot app = build_app()
+    akuma_quiet(app)
+    pilot show = kamishibai_show(0)
+
+    -- prerender through the kenzoku arm
+    pilot o = offering_fake(app, "GET", "/pilots/2", "")
+    repeat while ritual_next(o) { switchboard(o) }
+    finish(o)
+    test_assert_int("page", 200, reply_status_of(o))
+    test_assert("captured", reply_body_of(o).contains("Kestrel"))
+    test_assert("title", reply_body_of(o).contains("<title>Pilot 2</title>"))
+    offering_release(o)
+
+    pilot ito = ito_fake(show, "/")
+    pump(ito)
+    test_assert_int("home + 2 kids", 3, ito_komas(ito))
+    test_assert("gift start", ito_html(ito).contains("Count: 3"))
+    test_assert("reset disabled", ito_html(ito).contains("disabled"))
+    fake_cue(ito, "bump", "")
+    pump(ito)
+    test_assert("bumped", ito_html(ito).contains("Count: 4"))
+    test_assert("one text patch", ito_frame(ito).contains("\"Count: 4\""))
+    fake_input(ito, "draft", "Valkyrie")
+    pump(ito)
+    fake_cue(ito, "add", "Enter")
+    pump(ito)
+    fake_input(ito, "draft", "Kestrel")
+    pump(ito)
+    fake_cue(ito, "add", "Enter")
+    pump(ito)
+    test_assert("two on deck", ito_html(ito).contains("2 on deck"))
+    fake_cue_at(ito, "drop", "Valkyrie", "")
+    pump(ito)
+    test_assert("dropped", not ito_html(ito).contains("Valkyrie x"))
+    test_assert("one on deck", ito_html(ito).contains("1 on deck"))
+
+    fake_cue(ito, "__travel:/pilots/1", "")
+    pump(ito)
+    test_assert("travelled", ito_html(ito).contains("Valkyrie</p>"))
+    test_assert("url", ito_frame(ito).contains("[\"u\",\"/pilots/1\",1]"))
+    test_assert_int("only the pilot koma", 1, ito_komas(ito))
+    say "shrine: ok"
+}

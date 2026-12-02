@@ -1,0 +1,40 @@
+use self::shrine::{build_app, switchboard}
+use akuma::{unleash_rift, rift_awake, rift_error, rift_keep, rift_kept, rift_accept, rift_offering, ritual_next, finish}
+use kamishibai::{press_dir}
+use hyakki::{parade, detach}
+
+-- KS_PRESS=1 freak run    re-press komas/*.koma into src/komas.fk
+-- freak run               serve on http://127.0.0.1:8091 (FREAK_SHRINE_PORT),
+--                         every tab in its own oni (needs FREAK 0.16 + hyakki)
+task main() {
+    if process::env("KS_PRESS") == "1" {
+        if press_dir("komas", "src/komas.fk") < 0 { process::exit(1) }
+        give back
+    }
+    pilot mut port = 8091
+    pilot wanted = process::env("FREAK_SHRINE_PORT")
+    if wanted != "" { port = wanted.to_int() }
+    pilot rift = unleash_rift(build_app(), "127.0.0.1", port)
+    if rift_error(rift) != "" {
+        say rift_error(rift)
+        process::exit(1)
+    }
+    say "koma shrine open on http://127.0.0.1:" + word_from_int(port)
+    oni::summon("gate", rift_keep(rift))
+    parade()
+}
+
+-- accept in one oni, serve each connection (a page or a live tab) in its own
+task gate(keeper: int) -> void {
+    pilot rift = rift_kept(keeper)
+    repeat while rift_awake(rift) {
+        pilot sock = rift_accept(rift)
+        if sock != 0 { detach(oni::summon("serve", sock)) }
+    }
+}
+
+task serve(sock: int) -> void {
+    pilot o = rift_offering(rift_kept(0), sock)
+    repeat while ritual_next(o) { switchboard(o) }
+    finish(o)
+}

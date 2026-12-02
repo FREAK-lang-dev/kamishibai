@@ -1,0 +1,14 @@
+@-- /pilots/:id
+@koma pilot
+@code pilot id = scene_param(k, "id")
+@title "Pilot " + id
+<nav><a @travel="/">home</a></nav>
+<h1>Pilot {id}</h1>
+@if id == "1" {
+<p>Callsign: Valkyrie</p>
+} @else if id == "2" {
+<p>Callsign: Kestrel</p>
+} @else {
+<p>Nobody flies as pilot {id}.</p>
+}
+<a @travel="/pilots/{id}">stay</a>

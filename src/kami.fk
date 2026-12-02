@@ -61,6 +61,10 @@ shape Ito {
     title: word
     error: word
     released: bool
+    params: int
+    travel_to: word
+    travel_push: bool
+    travel_phase: int
 }
 
 -- A panel of the story: the koma being drawn right now.
@@ -85,7 +89,7 @@ task ks_seti(h: int, i: int, v: int) -> void { array_set(h, i, word_from_int(v))
 task ks_new_ito(show: Kamishibai, o: Offering, mode: int) -> Ito {
     pilot owner = array_new()
     array_push(owner, "-1")
-    give back Ito { show: show, o: o, mode: mode, path: "/", query: "", root: -1, k_name: array_new(), k_key: array_new(), k_parent: array_new(), k_depth: array_new(), k_alive: array_new(), k_queued: array_new(), k_card: array_new(), k_next: array_new(), k_slots: array_new(), k_gifts: array_new(), k_kids: array_new(), k_seen: array_new(), k_wrap: array_new(), k_debut: array_new(), k_drawn: array_new(), queue: array_new(), qpos: 0, drawn: array_new(), current: -1, stack: array_new(), gen: 0, autokeys: array_new(), panel_child: -1, cue_koma: -1, cue_name: "", cue_value: "", cue_key: "", cue_op: -1, next_node: 1, owner: owner, patches: array_new(), seq: 0, last_frame: "", frames: array_new(), root_html: "", title: show.title, error: "", released: false }
+    give back Ito { show: show, o: o, mode: mode, path: "/", query: "", root: -1, k_name: array_new(), k_key: array_new(), k_parent: array_new(), k_depth: array_new(), k_alive: array_new(), k_queued: array_new(), k_card: array_new(), k_next: array_new(), k_slots: array_new(), k_gifts: array_new(), k_kids: array_new(), k_seen: array_new(), k_wrap: array_new(), k_debut: array_new(), k_drawn: array_new(), queue: array_new(), qpos: 0, drawn: array_new(), current: -1, stack: array_new(), gen: 0, autokeys: array_new(), panel_child: -1, cue_koma: -1, cue_name: "", cue_value: "", cue_key: "", cue_op: -1, next_node: 1, owner: owner, patches: array_new(), seq: 0, last_frame: "", frames: array_new(), root_html: "", title: show.title, error: "", released: false, params: array_new(), travel_to: "", travel_push: true, travel_phase: 0 }
 }
 
 task ks_new_koma(ito: Ito, name: word, keyw: word, parent: int) -> int {
@@ -175,6 +179,7 @@ task ks_release_ito(ito: Ito) -> void {
     array_release(ito.owner)
     array_release(ito.patches)
     array_release(ito.frames)
+    array_release(ito.params)
 }
 
 -- ---------------------------------------------------------------- cards
@@ -626,6 +631,85 @@ task scene_query(k: Koma, name: word) -> word {
 
 -- The path this scene was opened at.
 task scene_path(k: Koma) -> word { give back k.ito.path }
+
+-- A capture from the scene's path: scene(show, "/pilots/:id", "pilot")
+-- opened at /pilots/7 gives scene_param(k, "id") == "7" ("" when absent).
+-- A `*rest` capture gets the rest of the path.
+task scene_param(k: Koma, name: word) -> word {
+    pilot h = k.ito.params
+    pilot mut i = 0
+    repeat while i + 1 < array_len(h) {
+        if array_get(h, i) == name { give back array_get(h, i + 1) }
+        i += 2
+    }
+    give back ""
+}
+
+-- Go to another page without reloading: when this turn ends, the komas on
+-- stage get their curtain run, the scene at `path` takes the stage and the
+-- browser's address bar follows. A path with no scene is a normal page
+-- load. During a prerender it's a 303 redirect.
+task travel(k: Koma, path: word) -> void {
+    k.ito.travel_to = path
+    k.ito.travel_push = true
+}
+
+-- Right after el(k, "a"): an href plus a click that travels in place.
+-- Ctrl/Cmd/Shift clicks and middle clicks still open a new tab.
+task travel_link(k: Koma, path: word) -> void {
+    attr(k, "href", path)
+    cue(k, "click", "__travel:" + path)
+}
+
+-- Does `pattern` (with :name and *rest captures) match `path`? Captures go
+-- to `params` as name, value pairs.
+task ks_path_match(pattern: word, path: word, params: int) -> bool {
+    if pattern == path { give back true }
+    if not pattern.contains(":") and not pattern.contains("*") { give back false }
+    pilot ps = ks_split(pattern, "/")
+    pilot xs = ks_split(path, "/")
+    pilot caps = array_new()
+    pilot mut i = 0
+    repeat while i < ps.length() {
+        pilot seg = ps[i]
+        if seg.starts_with("*") {
+            pilot mut rest = ""
+            pilot mut j = i
+            repeat while j < xs.length() {
+                if j > i { rest = rest + "/" }
+                rest = rest + xs[j]
+                j += 1
+            }
+            array_push(caps, seg.substring(1, seg.length() - 1))
+            array_push(caps, rest)
+            i = ps.length()
+        } else {
+            if i >= xs.length() {
+                array_release(caps)
+                give back false
+            }
+            if seg.starts_with(":") {
+                if xs[i] == "" {
+                    array_release(caps)
+                    give back false
+                }
+                array_push(caps, seg.substring(1, seg.length() - 1))
+                array_push(caps, xs[i])
+            } else if seg != xs[i] {
+                array_release(caps)
+                give back false
+            }
+            i += 1
+            if i == ps.length() and xs.length() > ps.length() {
+                array_release(caps)
+                give back false
+            }
+        }
+    }
+    for each g in 0..array_len(caps) { array_push(params, array_get(caps, g)) }
+    array_release(caps)
+    give back true
+}
 
 -- Set the browser tab's title.
 task stage_title(k: Koma, title: word) -> void {

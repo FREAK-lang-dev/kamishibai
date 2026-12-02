@@ -1,0 +1,11 @@
+@-- The front page: a counter and a crew list, drawn from two child komas.
+@koma home
+@title "Koma shrine"
+<nav>
+  <a @travel="/">home</a>
+  <a @travel="/pilots/1">pilot 1</a>
+  <a @travel="/pilots/2">pilot 2</a>
+</nav>
+<h1>Koma shrine</h1>
+<koma:counter start="3"/>
+<koma:roster/>

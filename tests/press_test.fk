@@ -1,0 +1,60 @@
+-- press: .koma templates to FREAK.
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use self::press::{press_text, press_sources, press_errors}
+
+task has(label: word, code: word, part: word) -> void {
+    if not code.contains(part) { say "--- pressed:\n" + code }
+    test_assert(label, code.contains(part))
+}
+
+task fixture(name: word) -> word {
+    pilot t = fs::read_ticket("tests/fixtures/" + name)
+    pilot mut text = ""
+    if fs::result_ok(t) { text = fs::result_word(t) }
+    else { say "can't read fixture " + name }
+    fs::result_release(t)
+    give back text
+}
+
+task main() {
+    pilot counter = fixture("counter.koma")
+    pilot code = press_text("counter.koma", counter)
+    test_assert_word("no errors", "", press_errors())
+    has("task", code, "task counter_koma(k: Koma) -> void \{")
+    has("hold", code, "pilot mut count = hold_int(k, \"count\", 0)")
+    has("cue", code, "if cued(k, \"bump\") \{")
+    has("stir", code, "count = stir_int(k, \"count\", count + 1)")
+    has("title", code, "stage_title(k, \"Count \" + word_from_int(count))")
+    has("attr hole", code, "attr(k, \"class\", \"big \" + tone)")
+    has("int hole", code, "ink(k, word_from_int(count))")
+    has("text", code, "ink(k, \"Count: \")")
+    has("event", code, "cue(k, \"click\", \"bump\")")
+    has("cond attr", code, "if count > 9 \{ attr(k, \"disabled\", \"\") \}")
+    has("stage", code, "\"counter\" -> \{ counter_koma(k) \}")
+
+    pilot list = fixture("roster.koma")
+    pilot code2 = press_text("roster.koma", list)
+    test_assert_word("no errors 2", "", press_errors())
+    has("words", code2, "pilot mut names = hold_words(k, \"names\")")
+    has("nested code", code2, "        if draft != \"\" \{\n            names.push(draft)\n        \}")
+    has("stir words", code2, "stir_words(k, \"names\", names)")
+    has("bind", code2, "bind(k, \"draft\")")
+    has("cue key", code2, "cue_key(k, \"Enter\", \"add\")")
+    has("void shut", code2, "cue_key(k, \"Enter\", \"add\")\n    shut(k)")
+    has("each", code2, "for each n in names \{")
+    has("key", code2, "key(k, n)")
+    has("else", code2, "\} else \{")
+    has("panel", code2, "panel(k, \"badge\", \"b\")")
+    has("int gift", code2, "gift_int(k, \"level\", names.length())")
+    has("word gift", code2, "gift_word(k, \"label\", \"crew\")")
+    has("gifted", code2, "pilot level = gifted_int(k, \"level\", 1)")
+    has("escaped braces", code2, "ink(k, \" \\\{raw\\\}\")")
+    has("two komas", code2, "\"badge\" -> \{ badge_koma(k) \}")
+
+    pilot bad = press_text("bad.koma", fixture("bad.koma"))
+    pilot errs = press_errors()
+    test_assert("hold type", errs.contains("bad.koma:2: @hold type"))
+    test_assert("unknown event", errs.contains("bad.koma:3: unknown directive @hover"))
+    test_assert("unclosed", errs.contains("block(s) still open"))
+    say "press: ok"
+}

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FREAK_VERSION: v0.16.0
+
+jobs:
+  test:
+    name: freak test (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [llvm, c]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install FREAK ${{ env.FREAK_VERSION }}
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/freak.tgz" \
+            "https://github.com/FREAK-lang-dev/Freak-lang/releases/download/${FREAK_VERSION}/freak-linux-x64.tar.gz"
+          tar -xzf "$RUNNER_TEMP/freak.tgz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/freak/bin" >> "$GITHUB_PATH"
+      - run: freak --version
+      - name: Library suites
+        run: |
+          if [ "${{ matrix.backend }}" = c ]; then freak test --c; else freak test; fi

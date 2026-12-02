@@ -1,0 +1,24 @@
+@koma roster
+@hold words names
+@hold word draft
+@cue add {
+    if draft != "" {
+        names.push(draft)
+    }
+    stir names = names
+}
+<input @bind="draft" @keydown:Enter="add">
+<ul>
+@each n in names {
+    <li @key="{n}">{n}</li>
+}
+</ul>
+@if names.length() == 0 {
+<p>nobody</p>
+} @else {
+<koma:badge level="{names.length()}" label="crew" @key="b"/>
+}
+@koma badge
+@gift int level = 1
+@gift word label = "?"
+<span>{label} x{level} \{raw\}</span>

@@ -1,0 +1,28 @@
+@koma roster
+@hold words names
+@hold word draft
+@cue add {
+    if draft != "" {
+        names.push(draft)
+        stir names = names
+    }
+    stir draft = ""
+}
+@cue drop {
+    pilot mut kept: List<word> = []
+    for each i in 0..names.length() {
+        if names[i] != cued_key(k) { kept.push(names[i]) }
+    }
+    stir names = kept
+}
+<input placeholder="callsign" @bind="draft" @keydown:Enter="add">
+<ul class="crew">
+@each n in names {
+  <li @key="{n}">{n} <button @click="drop">x</button></li>
+}
+</ul>
+@if names.length() == 0 {
+<p class="empty">nobody on deck</p>
+} @else {
+<p>{word_from_int(names.length())} on deck</p>
+}

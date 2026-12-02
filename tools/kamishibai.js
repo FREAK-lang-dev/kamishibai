@@ -46,6 +46,12 @@
         if (el) p[2].forEach(function (id) { var c = node(id); if (c) el.appendChild(c); });
         break;
       case "T": document.title = p[1]; break;
+      case "u":
+        // travel: the server swapped the scene, the address bar follows
+        root.setAttribute("data-ks-path", p[1]);
+        if (p[2]) { history.pushState({ ks: 1 }, "", p[1]); window.scrollTo(0, 0); }
+        break;
+      case "g": leaving = true; location.assign(p[1]); break;
     }
   }
 
@@ -63,6 +69,8 @@
       var el = ev.target;
       while (el && el !== root && !(el.nodeType === 1 && wants(el, type))) el = el.parentNode;
       if (!el || el === root) return;
+      // let modified clicks open a new tab as usual
+      if (type === "click" && el.tagName === "A" && (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.button)) return;
       var value = "";
       if (type === "submit") {
         ev.preventDefault();
@@ -114,6 +122,14 @@
   // serves one connection at a time, so an open socket would block it.
   window.addEventListener("pagehide", function () { leaving = true; if (sock) sock.close(1000); });
   window.addEventListener("beforeunload", function () { leaving = true; if (sock) sock.close(1000); });
+  // back / forward between travelled scenes
+  window.addEventListener("popstate", function () {
+    var path = location.pathname + location.search;
+    if (path === root.getAttribute("data-ks-path")) return;
+    root.setAttribute("data-ks-path", path);
+    if (sock && sock.readyState === 1) { seq += 1; sock.send("e\t" + seq + "\t0\t__travel\t" + path); }
+    else location.reload();
+  });
   window.addEventListener("pageshow", function (e) { if (e.persisted) { leaving = false; connect(); } });
   connect();
   window.kamishibai = { send: send, apply: apply };

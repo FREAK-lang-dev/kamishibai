@@ -1,0 +1,17 @@
+[project]
+name = "koma-shrine"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.fk"
+
+[modules]
+komas = "src/komas.fk"
+shrine = "src/shrine.fk"
+
+[tests]
+shrine = "tests/shrine_test.fk"
+
+[dependencies]
+akuma = "^0.10.0"
+hyakki = "^0.1.0"
+kamishibai = { path = "../.." }

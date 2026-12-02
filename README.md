@@ -20,15 +20,30 @@ browser (kamishibai.js)  --events-->  akuma rift  -->  ito (one per tab)  -->  y
 
 ```toml
 [dependencies]
-akuma = { path = "../akuma" }
-kamishibai = { path = "../kamishibai" }
+akuma = "^0.10.0"
+kamishibai = "^0.2.0"
 ```
+
+Or write komas as `.koma` templates (see [Templates](#koma-templates)):
+
+```text
+@koma counter
+@hold int count = 0
+@cue bump { stir count = count + 1 }
+<p>Count: {count}</p>
+<button @click="bump">+1</button>
+```
+
+## Docs
+
+The full guide lives in the [Hangar wiki](https://hangar.freaklang.dev/units/kamishibai/wiki/home);
+the same pages are kept with the code in [`docs/`](docs/README.md).
 
 ## A counter
 
 ```fk
-use akuma::{Akuma, Offering, summon, unleash_rift, rift_awake, rift_next, ritual_next, finish}
-use kamishibai::{Koma, kamishibai_on, scene, kamishibai_rite, perform, act, acting}
+use akuma::{Akuma, Offering, summon, unleash_rift, rift_awake, rift_next, ritual_next, ritual_kin, finish, reply_text}
+use kamishibai::{Koma, kamishibai_bind, scene, kamishibai_answer, act, acting}
 use kamishibai::{koma_name, el, shut, ink, cue, cued, hold_int, stir_int}
 
 task counter(k: Koma) -> void {
@@ -52,15 +67,18 @@ task stage(k: Koma) -> void {
 }
 
 task switchboard(o: Offering) -> void {
-    if kamishibai_rite(o) {
-        pilot ito = perform(o)                          -- the page, the script, or the live socket
-        repeat while act(ito) { stage(acting(ito)) }    -- draws komas until the tab closes
+    when ritual_kin(o) {
+        "kamishibai" -> {
+            pilot ito = kamishibai_answer(o)                -- the page, the script, or the live socket
+            repeat while act(ito) { stage(acting(ito)) }    -- draws komas until the tab closes
+        }
+        _ -> { reply_text(o, 404, "not here") }             -- your own rites
     }
 }
 
 task main() {
     pilot app = summon()
-    pilot show = kamishibai_on(app)        -- adds /_ks/kamishibai.js and the /_ks/ito socket
+    pilot show = kamishibai_bind(app)      -- an akuma kenzoku: /_ks/kamishibai.js and the /_ks/ito socket
     scene(show, "/", "counter")            -- GET / shows the counter koma
     pilot rift = unleash_rift(app, "127.0.0.1", 8090)
     repeat while rift_awake(rift) {
@@ -72,6 +90,11 @@ task main() {
 ```
 
 `freak run`, open http://127.0.0.1:8090, click.
+
+kamishibai is an akuma 0.10 **kenzoku** (plugin): its rites are named
+`kamishibai:...`, so `ritual_kin(o)` routes them. The arm runs the pump
+itself because V3.5 has no task values. (`kamishibai_on`, `kamishibai_rite`
+and `perform` from 0.1 still work.)
 
 ## Words you'll meet
 
@@ -127,6 +150,86 @@ A child redraws only when its own state changes or a gift it got changes.
 A koma whose panel isn't drawn any more gets one last run with
 `cued(k, "curtain")`, then its state is freed.
 
+## Pages and travel
+
+```fk
+scene(show, "/", "home")
+scene(show, "/pilots/:id", "pilot")      -- scene_param(k, "id")
+scene(show, "/docs/*rest", "docs")       -- scene_param(k, "rest") = "a/b"
+```
+
+| call | does |
+|---|---|
+| `scene_param(k, name)` | a `:name` or `*name` capture from the scene's path |
+| `travel(k, path)` | after this turn: curtain for every koma, the new scene takes the stage, the address bar follows. No page load, same socket. A path with no scene is a normal page load; during a prerender it's a 303 |
+| `travel_link(k, path)` | right after `el(k, "a")`: `href` plus a click that travels. Ctrl/Cmd/Shift and middle clicks open a new tab as usual |
+
+Back and forward travel too. Each travel starts the new scene fresh (keep
+what should outlive a page in your own tables, keyed by something you hold).
+
+## .koma templates
+
+Write komas as Razor-like templates and press them into FREAK:
+
+```text
+@-- komas/roster.koma
+@koma roster
+@hold words names
+@hold word draft
+@cue add {
+    if draft != "" {
+        names.push(draft)
+        stir names = names
+    }
+    stir draft = ""
+}
+<input placeholder="callsign" @bind="draft" @keydown:Enter="add">
+<ul>
+@each n in names {
+  <li @key="{n}">{n} <button @click="drop">x</button></li>
+}
+</ul>
+@if names.length() == 0 {
+<p>nobody on deck</p>
+} @else {
+<koma:badge count="{names.length()}" label="crew"/>
+}
+```
+
+| template | becomes |
+|---|---|
+| `@koma name` | `task name_koma(k: Koma)`; one file can hold several |
+| `@hold int\|word\|bool\|words name = init` | `pilot mut name = hold_*(k, "name", init)` |
+| `@gift int\|word\|bool name = fallback` | `pilot name = gifted_*(k, "name", fallback)` |
+| `@cue name { ... }` (one line or a block ending in a lone `}`) | `if cued(k, "name") { ... }` |
+| `stir name = expr` inside `@cue` / `@code` | `name = stir_*(k, "name", expr)` |
+| `@code stmt`, `@code { ... }` | FREAK, as written |
+| `@title expr`, `@use path::{...}` | `stage_title`, a `use` line |
+| `@if cond {` / `} @else if cond {` / `} @else {` / `}` | `if` / `else` |
+| `@each x in list {` ... `}` | `for each` |
+| `{expr}` / `{!expr}` / `\{` | `ink` (int and bool holds are turned into words) / `ink_raw` / a brace |
+| `attr="a {x}"`, `?disabled="{cond}"` | `attr(...)`; the attribute only when `cond` |
+| `@click="cue"` (also dblclick input change submit keydown focus blur), `@keydown:Enter="cue"` | `cue`, `cue_key` |
+| `@bind="draft"`, `@check="done"`, `@key="{id}"`, `@travel="/p/{id}"` | `bind`, `bind_check`, `key`, `travel_link` |
+| `<koma:badge count="{n}" @key="{id}"/>` | `panel` + `gift_*` (typed from badge's `@gift`s) + `shut` |
+
+Whitespace-only text with a line break goes away (like Blazor). Press with
+`press_dir("komas", "src/komas.fk")`, which writes one module with every
+koma plus `press_stage(k) -> bool`, a ready-made stage:
+
+```fk
+task stage(k: Koma) -> void { if not press_stage(k) { my_komas(k) } }
+
+task main() {
+    if process::env("KS_PRESS") == "1" { press_dir("komas", "src/komas.fk")  give back }
+    ...
+}
+```
+
+`KS_PRESS=1 freak run` re-presses, `press_errors()` lists `file:line`
+problems. `examples/koma-shrine` is a whole app built this way, with a test
+that fails when `src/komas.fk` is stale.
+
 ## Testing without a browser
 
 ```fk
@@ -140,21 +243,44 @@ test_assert("added", ito_html(ito).contains("Operation Ouka"))
 test_assert("one insert", ito_frame(ito).contains("[\"n\","))
 ```
 
+`fake_cue(ito, "__travel:/pilots/7", "")` follows a `travel_link`.
 `fake_cue_at(ito, cue, key, value)` picks the one inside a keyed item or
 panel, `fake_check` ticks a bound checkbox, `ito_frame` is the last patch
 frame, `ito_komas` counts komas on stage.
 
 ## Many tabs at once
 
-On FREAK 0.15 a rift serves one connection at a time, so a kamishibai app
-has **one live tab at a time**: fine for dev tools, dashboards and demos.
-The script lets go of its socket when you leave a page, so links between
-scenes work. A second tab waits until the first one closes.
+On FREAK 0.16 with [hyakki](https://hangar.freaklang.dev/units/hyakki),
+serve each rift connection in its own oni and every tab is live at once
+(checked: four tabs clicking, typing and travelling side by side):
 
-With FREAK 0.16 and [hyakki](https://hangar.freaklang.dev/units/hyakki),
-serve each rift socket in its own oni (akuma's "hyakki mode"); `act`
-waits through akuma's `heed`, so each tab parks instead of blocking the
-others. Not tested yet: it needs a 0.16 build with the oni hook.
+```fk
+use hyakki::{parade, detach}
+
+task gate(keeper: int) -> void {
+    pilot rift = rift_kept(keeper)
+    repeat while rift_awake(rift) {
+        pilot sock = rift_accept(rift)
+        if sock != 0 { detach(oni::summon("serve", sock)) }
+    }
+}
+
+task serve(sock: int) -> void {
+    pilot o = rift_offering(rift_kept(0), sock)
+    repeat while ritual_next(o) { switchboard(o) }
+    finish(o)
+}
+
+task main() {
+    -- summon, kamishibai_bind, scenes ...
+    oni::summon("gate", rift_keep(unleash_rift(app, "127.0.0.1", 8091)))
+    parade()
+}
+```
+
+On FREAK 0.15 a rift serves one connection at a time: one live tab, the
+plain `rift_next` loop. The script lets go of its socket when you leave a
+page, so links between pages work.
 
 ## The wire
 
@@ -162,32 +288,34 @@ Events up (text frames): `e<TAB>seq<TAB>node<TAB>event<TAB>value`.
 Patches down (JSON): `{"n":seq,"p":[...]}` where each patch is one of
 `["h",id,html]` (replace children), `["a",id,name,value]`, `["ra",id,name]`,
 `["x",id,index,text]` (a text node), `["n",id,html]` (append), `["r",id]`,
-`["k",id,[ids]]` (reorder), `["T",title]`. Node 0 is `#ks-root`. `n` is the
+`["k",id,[ids]]` (reorder), `["T",title]`, `["u",path,push]` (travelled:
+set the address bar), `["g",path]` (load that page). Back/forward sends
+`e<TAB>seq<TAB>0<TAB>__travel<TAB>path`. Node 0 is `#ks-root`. `n` is the
 last event the server applied; the client won't let an older value
 overwrite an input you're still typing in.
 
-## Limits (0.1)
+## Limits (0.2)
 
-- Scenes are exact paths (no `:id` captures yet); read `scene_query` instead.
 - No server push yet (timers, other users): a page changes when its own tab sends an event.
 - State is words, ints, bools and word lists. Keep big data in your own tables and hold an id.
+- Captures and queries come as sent (no %XX decoding).
 - Event handlers and komas are names, not task values (V3.5). V4 will make them real values.
 - Each event is a round trip. Typing into a bound input sends one frame per keystroke.
 
 ## Next
 
-0.2: `.koma` template files compiled to these calls, `travel` navigation,
-forms with akuma-style validation, JS calls, errands (server-only work
-called from komas). 0.3: server push, cross-tab broadcast, reconnect with
-state kept. Later, with a FREAK wasm target: komas running in the browser
-(kaze) and hybrid pages (musubi). Design notes:
+0.3: forms with akuma-style validation, JS calls, errands (server-only work
+called from komas), server push, cross-tab broadcast, reconnect with state
+kept. Later, with a FREAK wasm target: komas running in the browser (kaze)
+and hybrid pages (musubi). Design notes:
 https://claude.ai/artifact/BYEPDrYk2MoH1GfBYX8XBh
 
 ## Develop
 
 ```sh
-freak test                    # cards, lifecycle
+freak test                    # cards, lifecycle, travel, press
 freak test --c                # same on the C backend
 python3 tools/gen_client.py   # after editing tools/kamishibai.js
 cd examples/hangar-bay && freak test && freak run   # http://127.0.0.1:8090
+cd examples/koma-shrine && KS_PRESS=1 freak run && freak test && freak run   # 0.16 + hyakki, :8091
 ```

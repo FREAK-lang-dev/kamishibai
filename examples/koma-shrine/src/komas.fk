@@ -1,0 +1,152 @@
+-- Pressed by kamishibai from .koma files. Edit those, then press again.
+use kamishibai::{Koma, koma_name, koma_key, el, shut, attr, cls, key, ink, ink_raw, cue, cue_key, cued, cued_value, cued_key, debut}
+use kamishibai::{hold_int, hold_word, hold_bool, hold_words, stir_int, stir_word, stir_bool, stir_words, bind, bind_check}
+use kamishibai::{panel, gift_int, gift_word, gift_bool, gifted_int, gifted_word, gifted_bool, scene_query, scene_param, scene_path, stage_title, travel, travel_link, press_yes}
+
+task counter_koma(k: Koma) -> void {
+    pilot start = gifted_int(k, "start", 0)
+    pilot mut count = hold_int(k, "count", start)
+    if cued(k, "bump") {
+        count = stir_int(k, "count", count + 1)
+    }
+    if cued(k, "reset") {
+        count = stir_int(k, "count", start)
+    }
+    el(k, "p")
+    attr(k, "class", "count")
+    ink(k, "Count: ")
+    ink(k, word_from_int(count))
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "bump")
+    ink(k, "+1")
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "reset")
+    if count == start { attr(k, "disabled", "") }
+    ink(k, "reset")
+    shut(k)
+}
+
+task home_koma(k: Koma) -> void {
+    stage_title(k, "Koma shrine")
+    el(k, "nav")
+    el(k, "a")
+    travel_link(k, "/")
+    ink(k, "home")
+    shut(k)
+    el(k, "a")
+    travel_link(k, "/pilots/1")
+    ink(k, "pilot 1")
+    shut(k)
+    el(k, "a")
+    travel_link(k, "/pilots/2")
+    ink(k, "pilot 2")
+    shut(k)
+    shut(k)
+    el(k, "h1")
+    ink(k, "Koma shrine")
+    shut(k)
+    panel(k, "counter", "")
+    gift_int(k, "start", 3)
+    shut(k)
+    panel(k, "roster", "")
+    shut(k)
+}
+
+task pilot_koma(k: Koma) -> void {
+    pilot id = scene_param(k, "id")
+    stage_title(k, "Pilot " + id)
+    el(k, "nav")
+    el(k, "a")
+    travel_link(k, "/")
+    ink(k, "home")
+    shut(k)
+    shut(k)
+    el(k, "h1")
+    ink(k, "Pilot ")
+    ink(k, id)
+    shut(k)
+    if id == "1" {
+        el(k, "p")
+        ink(k, "Callsign: Valkyrie")
+        shut(k)
+    } else if id == "2" {
+        el(k, "p")
+        ink(k, "Callsign: Kestrel")
+        shut(k)
+    } else {
+        el(k, "p")
+        ink(k, "Nobody flies as pilot ")
+        ink(k, id)
+        ink(k, ".")
+        shut(k)
+    }
+    el(k, "a")
+    travel_link(k, "/pilots/" + id)
+    ink(k, "stay")
+    shut(k)
+}
+
+task roster_koma(k: Koma) -> void {
+    pilot mut names = hold_words(k, "names")
+    pilot mut draft = hold_word(k, "draft", "")
+    if cued(k, "add") {
+        if draft != "" {
+            names.push(draft)
+            stir_words(k, "names", names)
+            names = hold_words(k, "names")
+        }
+        draft = stir_word(k, "draft", "")
+    }
+    if cued(k, "drop") {
+        pilot mut kept: List<word> = []
+        for each i in 0..names.length() {
+            if names[i] != cued_key(k) { kept.push(names[i]) }
+        }
+        stir_words(k, "names", kept)
+        names = hold_words(k, "names")
+    }
+    el(k, "input")
+    attr(k, "placeholder", "callsign")
+    bind(k, "draft")
+    cue_key(k, "Enter", "add")
+    shut(k)
+    el(k, "ul")
+    attr(k, "class", "crew")
+    for each n in names {
+        el(k, "li")
+        key(k, n)
+        ink(k, n)
+        ink(k, " ")
+        el(k, "button")
+        cue(k, "click", "drop")
+        ink(k, "x")
+        shut(k)
+        shut(k)
+    }
+    shut(k)
+    if names.length() == 0 {
+        el(k, "p")
+        attr(k, "class", "empty")
+        ink(k, "nobody on deck")
+        shut(k)
+    } else {
+        el(k, "p")
+        ink(k, word_from_int(names.length()))
+        ink(k, " on deck")
+        shut(k)
+    }
+}
+
+-- Draws a pressed koma; false when `k` isn't one of them.
+task press_stage(k: Koma) -> bool {
+    when koma_name(k) {
+        "counter" -> { counter_koma(k) }
+        "home" -> { home_koma(k) }
+        "pilot" -> { pilot_koma(k) }
+        "roster" -> { roster_koma(k) }
+        _ -> { give back false }
+    }
+    give back true
+}

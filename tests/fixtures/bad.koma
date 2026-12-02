@@ -1,0 +1,4 @@
+@koma oops
+@hold float x
+<p @hover="x">hi</p>
+@if true {
