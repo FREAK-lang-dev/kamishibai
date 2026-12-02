@@ -307,8 +307,8 @@ overwrite an input you're still typing in.
 0.3: forms with akuma-style validation, JS calls, errands (server-only work
 called from komas), server push, cross-tab broadcast, reconnect with state
 kept. Later, with a FREAK wasm target: komas running in the browser (kaze)
-and hybrid pages (musubi). Design notes:
-https://claude.ai/artifact/BYEPDrYk2MoH1GfBYX8XBh
+and hybrid pages (musubi). Design notes and the 0.3 plan:
+[docs/design.md](https://github.com/FREAK-lang-dev/kamishibai/blob/main/docs/design.md)
 
 ## Develop
 
