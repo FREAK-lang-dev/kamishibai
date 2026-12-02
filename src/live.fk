@@ -1,0 +1,246 @@
+-- Live circuits, one reader per connection and one stage pump per circuit.
+use akuma::{Offering, header, heed, heed_kind, possessed}
+use hyakki::{detach, reunite}
+use std::crypto::{crypto_sha256}
+use std::random::{random_secure_hex}
+use self::kami::{Ito, Koma, ks_geti, ks_mode_live, ks_mode_done, ks_mode_fake, ks_release_ito, ks_json_word}
+use self::signals::{ks_queue_signal}
+
+pilot mut ks_sessions: List<Ito> = []
+
+task ks_same_origin(o: Offering) -> bool {
+    pilot origin = header(o, "origin").to_lower()
+    pilot host = header(o, "host").to_lower()
+    give back origin == "" or (host != "" and (origin == "http://" + host or origin == "https://" + host))
+}
+
+task ks_identity(o: Offering) -> word {
+    pilot mut data = ByteBuffer::new()
+    pilot mut digest = ByteBuffer::new()
+    data.write_word(header(o, "host") + "\n" + header(o, "origin") + "\n" + header(o, "cookie") + "\n" + header(o, "authorization"))
+    pilot fine = crypto_sha256(data, digest)
+    pilot out = word_builder::with_capacity(128)
+    if fine {
+        digest.seek(0)
+        for each i in 0..digest.length() { word_builder::append(out, word_from_int(digest.read_byte()) + ".") }
+    }
+    digest.release()
+    data.release()
+    give back word_builder::finish(out)
+}
+
+task ks_session_path(ito: Ito) -> word {
+    if ito.query == "" { give back ito.path }
+    give back ito.path + "?" + ito.query
+}
+
+task ks_forget(ito: Ito) -> void {
+    ito.live.token = ""
+    ito.live.identity = ""
+    ito.live.expires = 0
+    ito.live.slot = -1
+    ito.root_html = ""
+    ito.last_frame = ""
+    ks_release_ito(ito)
+}
+
+-- A reconnect must present the capability from the first connection. It
+-- can only claim a parked circuit in this show with the same request identity
+-- and scene. Limit the cache to 64 detached circuits across the process.
+task ks_prune_resumes(now: int, limit: int) -> void {
+    pilot mut count = 0
+    pilot mut oldest = -1
+    for each i in 0..ks_sessions.length() {
+        pilot candidate = ks_sessions[i]
+        if candidate.live.expires > 0 {
+            if candidate.live.expires <= now {
+                ks_forget(candidate)
+            } else {
+                count += 1
+                if oldest < 0 or candidate.live.expires < ks_sessions[oldest].live.expires { oldest = i }
+            }
+        }
+    }
+    if count > limit { ks_forget(ks_sessions[oldest]) }
+}
+
+task ks_pick_session(fresh: Ito, wanted: word, token: word) -> Ito {
+    ks_prune_resumes(time::monotonic_ns() / 1000000, 64)
+    if token.length() != 64 { give back fresh }
+    pilot identity = ks_identity(fresh.o)
+    if identity == "" { give back fresh }
+    for each i in 0..ks_sessions.length() {
+        pilot old = ks_sessions[i]
+        if old.live.expires > 0 and old.live.token == token and old.live.identity == identity and old.show.index == fresh.show.index and ks_session_path(old) == wanted {
+            old.o = fresh.o
+            old.mode = ks_mode_live()
+            old.live.expires = 0
+            old.seq = 0
+            ks_release_ito(fresh)
+            give back old
+        }
+    }
+    give back fresh
+}
+
+task ks_ack_session(ito: Ito, resume: bool) -> void {
+    if not resume { give back }
+    if ito.live.token == "" {
+        ito.live.identity = ks_identity(ito.o)
+        if ito.live.identity != "" { ito.live.token = random_secure_hex(32) }
+    }
+    array_push(ito.patches, "[\"s\"," + ks_json_word(ito.live.token) + "]")
+}
+
+task ks_start_live(ito: Ito) -> void {
+    if ito.live.slot < 0 {
+        pilot mut free = 0
+        repeat while free < ks_sessions.length() and ks_sessions[free].live.slot >= 0 { free += 1 }
+        ito.live.slot = free
+        if free == ks_sessions.length() { ks_sessions.push(ito) } else { ks_sessions[free] = ito }
+    }
+    ito.live.pump = oni::current()
+    ito.live.closed = false
+}
+
+task ks_wake_stage(ito: Ito) -> void {
+    if ito.live.waiting { oni::wake(ito.live.pump) }
+}
+
+-- Backpressure: read one event, then wait for the stage to commit it.
+task ks_read_live(slot: int) -> void {
+    pilot ito = ks_sessions[slot]
+    repeat while possessed(ito.o) and not oni::cancelled() {
+        pilot message = heed(ito.o)
+        pilot kind = heed_kind(ito.o)
+        if kind == "text" and not oni::cancelled() {
+            ito.live.message = message
+            ito.live.received = true
+            ks_wake_stage(ito)
+            repeat while ito.live.received and not oni::cancelled() { oni::suspend() }
+        }
+    }
+    ito.live.closed = true
+    ks_wake_stage(ito)
+}
+
+-- The main-stack serving mode remains synchronous. In a parade, wake the
+-- pump for either an inbound browser message or a queued server signal.
+task ks_wait_live(ito: Ito) -> bool {
+    if ito.live.pump == 0 {
+        ito.live.message = heed(ito.o)
+        ito.live.received = heed_kind(ito.o) == "text"
+        give back possessed(ito.o)
+    }
+    if ito.live.reader == 0 { ito.live.reader = oni::summon("ks_read_live", ito.live.slot) }
+    if ito.live.closed or oni::cancelled() { give back false }
+    if ito.live.received { give back true }
+    ito.live.waiting = true
+    oni::suspend()
+    ito.live.waiting = false
+    give back not ito.live.closed and not oni::cancelled()
+}
+
+task ks_live_read_done(ito: Ito) -> void {
+    if not ito.live.processed { give back }
+    ito.live.processed = false
+    ito.live.received = false
+    ito.live.message = ""
+    if ito.live.reader != 0 { oni::wake(ito.live.reader) }
+}
+
+task ks_park_live(ito: Ito) -> void {
+    if ito.live.reader != 0 {
+        oni::cancel(ito.live.reader)
+        reunite(ito.live.reader)
+    }
+    ito.live.reader = 0
+    ito.live.pump = 0
+    ito.live.received = false
+    ito.live.processed = false
+    ito.live.message = ""
+    ito.mode = ks_mode_done()
+    if ito.live.token == "" {
+        ks_forget(ito)
+    } else {
+        pilot now = time::monotonic_ns() / 1000000
+        ito.live.expires = now + 30000
+        ks_prune_resumes(now, 64)
+    }
+}
+
+shape Encore {
+    ito: Ito
+    koma: int
+    name: word
+    value: word
+    delay: int
+    active: bool
+}
+
+pilot mut ks_timers: List<Encore> = []
+
+task ks_ring_encore(slot: int) -> void {
+    pilot timer = ks_timers[slot]
+    time::sleep(timer.delay)
+    timer.active = false
+    if not timer.ito.released {
+        timer.ito.live.timers -= 1
+        if ks_queue_signal(timer.ito, timer.koma, timer.name, timer.value) { ks_wake_stage(timer.ito) }
+    }
+    timer.value = ""
+}
+
+-- Schedule a server cue. Zero queues it after the current turn. Delayed
+-- cues need a serving oni and are limited to 32 per circuit and 30 seconds.
+task encore(k: Koma, name: word, delay_ms: int, value: word) -> bool {
+    pilot ito = k.ito
+    if name == "" or delay_ms < 0 or delay_ms > 30000 { give back false }
+    if ito.mode != ks_mode_live() and ito.mode != ks_mode_fake() { give back false }
+    pilot cue_name = "encore:" + name
+    if delay_ms == 0 { give back ks_queue_signal(ito, k.id, cue_name, value) }
+    if ito.live.pump == 0 or ito.live.timers >= 32 or array_get(ito.k_alive, k.id) != "1" { give back false }
+    pilot mut free = 0
+    repeat while free < ks_timers.length() and ks_timers[free].active { free += 1 }
+    pilot timer = Encore { ito: ito, koma: k.id, name: cue_name, value: value, delay: delay_ms, active: true }
+    if free == ks_timers.length() { ks_timers.push(timer) } else { ks_timers[free] = timer }
+    ito.live.timers += 1
+    detach(oni::summon("ks_ring_encore", free))
+    give back true
+}
+
+-- A live koma declares the topics it listens to each time it draws.
+task listen(k: Koma, topic: word) -> void {
+    if topic == "" or k.ito.mode != ks_mode_live() or array_get(k.ito.k_alive, k.id) != "1" { give back }
+    pilot topics = ks_geti(k.ito.k_topics, k.id)
+    for each i in 0..array_len(topics) { if array_get(topics, i) == topic { give back } }
+    array_push(topics, topic)
+}
+
+task ks_publish(ito: Ito, topic: word, name: word, value: word) -> int {
+    pilot mut sent = 0
+    for each k in 0..array_len(ito.k_topics) {
+        if array_get(ito.k_alive, k) == "1" {
+            pilot topics = ks_geti(ito.k_topics, k)
+            for each i in 0..array_len(topics) {
+                if array_get(topics, i) == topic and ks_queue_signal(ito, k, name, value) { sent += 1 }
+            }
+        }
+    }
+    if sent > 0 { ks_wake_stage(ito) }
+    give back sent
+}
+
+-- Send to currently connected komas of the same show (including the sender
+-- if it listens). Topics and permission to broadcast are app decisions.
+task broadcast(k: Koma, topic: word, value: word) -> int {
+    if topic == "" or k.ito.mode != ks_mode_live() or array_get(k.ito.k_alive, k.id) != "1" { give back 0 }
+    pilot mut sent = 0
+    for each i in 0..ks_sessions.length() {
+        pilot target = ks_sessions[i]
+        if target.mode == ks_mode_live() and target.show.index == k.ito.show.index {
+            sent += ks_publish(target, topic, "broadcast:" + topic, value)
+        }
+    }
+    give back sent
+}

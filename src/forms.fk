@@ -1,0 +1,13 @@
+-- Use Akuma's normal form extractors and complaints for a submit cue.
+use akuma::{Offering, offering_fake, fake_header}
+use self::kami::{Koma, cued_value}
+
+-- Read during a submit cue. The caller releases the returned offering with
+-- akuma::offering_release after consuming its fields and validation errors.
+task cued_form(k: Koma) -> Offering {
+    pilot mut payload = ""
+    if k.ito.cue_koma == k.id and k.ito.cue_event == "submit" { payload = cued_value(k) }
+    pilot o = offering_fake(k.ito.show.app, "POST", k.ito.path, payload)
+    fake_header(o, "content-type", "application/x-www-form-urlencoded")
+    give back o
+}

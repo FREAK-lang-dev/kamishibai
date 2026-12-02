@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Read submit cues with Akuma's form extractors and validation complaints, including repeated text fields and the submit button's value.
+- Run named server-side errands and call browser handlers registered by the app. Browser calls run after the turn's DOM patches.
+- Use `encore` to queue a cue or deliver it later without a browser event.
+- Subscribe komas to topics and broadcast to connected tabs in the same show.
+- Reconnect to the same scene within 30 seconds to keep state, subject to the 64-circuit cache. The handshake keeps the resume token out of URLs and checks the request identity.
+- The guestbook in `examples/koma-shrine` demonstrates forms, browser calls, timers, broadcast, and reconnect. Kamishibai now requires FREAK 0.16 and uses Hyakki for multi-tab serving.
+
 ## 0.2.0 "utsushi" (写し, the copy)
 
 Templates, pages and plugins. Needs akuma 0.10.

@@ -1,0 +1,55 @@
+use std::test::{test_assert, test_assert_word}
+use akuma::{summon, akuma_quiet, form_must, form_must_int, form_all, complain, reject_complaints, complaint_field, offering_release}
+use self::butai::{kamishibai_bind, scene, ito_fake, act, acting, fake_cue, ito_html, ito_frame, ito_release}
+use self::kami::{Koma, Ito, cued, cued_value, cue, el, shut, el_ink, hold_word, stir_word}
+use self::forms::{cued_form}
+use self::signals::{call_js, errand}
+
+task stage(k: Koma) -> void {
+    pilot mut status = hold_word(k, "status", "waiting")
+    if cued(k, "save") {
+        pilot o = cued_form(k)
+        pilot label = form_must(o, "label")
+        pilot count = form_must_int(o, "count")
+        pilot tags = form_all(o, "tag")
+        if label == "" { complain(o, "label", "cannot be empty") }
+        if reject_complaints(o) {
+            status = stir_word(k, "status", "invalid: " + complaint_field(o, 0))
+        } else {
+            test_assert_word("repeated form fields survive", "b", tags[1])
+            test_assert("errand accepted", errand(k, "save", label + " x" + word_from_int(count)))
+        }
+        offering_release(o)
+    }
+    if cued(k, "errand:save") {
+        status = stir_word(k, "status", cued_value(k))
+        call_js(k, "saved", status)
+    }
+    el(k, "form")
+    cue(k, "submit", "save")
+    el_ink(k, "p", status)
+    shut(k)
+}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+task main() {
+    pilot app = summon()
+    akuma_quiet(app)
+    pilot show = kamishibai_bind(app)
+    scene(show, "/", "form")
+    pilot ito = ito_fake(show, "/")
+    pump(ito)
+    test_assert("invalid submit dispatched", fake_cue(ito, "save", "label=&count=2"))
+    pump(ito)
+    test_assert("field complaint rendered", ito_html(ito).contains("invalid: label"))
+    test_assert("valid submit dispatched", fake_cue(ito, "save", "label=A%2BB+%3Cok%3E&count=2&tag=a&tag=b"))
+    pump(ito)
+    test_assert("errand changed escaped HTML", ito_html(ito).contains("A+B &lt;ok&gt; x2"))
+    pilot frame = ito_frame(ito)
+    test_assert("browser call follows the draw patch", frame.contains("[\"x\",") and frame.ends_with(",[\"j\",\"saved\",\"A+B \\u003cok> x2\"]]\}"))
+    ito_release(ito)
+    say "actions: ok"
+}

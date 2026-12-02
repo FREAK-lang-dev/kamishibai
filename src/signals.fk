@@ -1,0 +1,58 @@
+use self::kami::{Ito, Koma, ks_enqueue, ks_mode_fake, ks_mode_live, ks_json_word}
+
+-- A server cue is serialized after the current turn. Keep a bound on
+-- queued signals so a slow tab cannot accumulate unlimited messages.
+task ks_queue_signal(ito: Ito, id: int, name: word, value: word) -> bool {
+    if ito.released or array_get(ito.k_alive, id) != "1" { give back false }
+    if array_len(ito.signals) / 3 >= 128 {
+        if ito.signal_pos == 0 { give back false }
+        pilot pending = array_new()
+        for each i in ito.signal_pos..array_len(ito.signals) { array_push(pending, array_get(ito.signals, i)) }
+        array_release(ito.signals)
+        ito.signals = pending
+        ito.signal_pos = 0
+    }
+    array_push(ito.signals, word_from_int(id))
+    array_push(ito.signals, name)
+    array_push(ito.signals, value)
+    give back true
+}
+
+task ks_signal_step(ito: Ito) -> bool {
+    repeat while ito.signal_pos < array_len(ito.signals) {
+        pilot i = ito.signal_pos
+        ito.signal_pos = i + 3
+        pilot id = array_get(ito.signals, i).to_int()
+        if array_get(ito.k_alive, id) == "1" {
+            ito.cue_koma = id
+            ito.cue_name = array_get(ito.signals, i + 1)
+            ito.cue_value = array_get(ito.signals, i + 2)
+            ito.cue_key = ""
+            ito.cue_event = ""
+            if ito.signal_pos == array_len(ito.signals) { ks_clear_signals(ito) }
+            ks_enqueue(ito, id)
+            give back true
+        }
+    }
+    if ito.signal_pos > 0 { ks_clear_signals(ito) }
+    give back false
+}
+
+task ks_clear_signals(ito: Ito) -> void {
+    array_release(ito.signals)
+    ito.signals = array_new()
+    ito.signal_pos = 0
+}
+
+-- Run named server-side work in the next draw of the same koma.
+task errand(k: Koma, name: word, value: word) -> bool {
+    if name == "" or (k.ito.mode != ks_mode_live() and k.ito.mode != ks_mode_fake()) { give back false }
+    give back ks_queue_signal(k.ito, k.id, "errand:" + name, value)
+}
+
+-- Call a browser handler registered by the app. Arguments are words.
+task call_js(k: Koma, name: word, value: word) -> void {
+    if name == "" or (k.ito.mode != ks_mode_live() and k.ito.mode != ks_mode_fake()) { give back }
+    if k.ito.released or array_get(k.ito.k_alive, k.id) != "1" { give back }
+    array_push(k.ito.effects, "[\"j\"," + ks_json_word(name) + "," + ks_json_word(value) + "]")
+}

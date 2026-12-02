@@ -326,6 +326,9 @@ task ks_commit_turn(ito: Ito) -> word {
     for each i in 0..array_len(drawn) { array_set(ito.k_drawn, array_get(drawn, i).to_int(), "0") }
     array_release(ito.drawn)
     ito.drawn = array_new()
+    for each i in 0..array_len(ito.effects) { array_push(ito.patches, array_get(ito.effects, i)) }
+    array_release(ito.effects)
+    ito.effects = array_new()
     if array_len(ito.patches) == 0 { give back "" }
     pilot out = word_builder::with_capacity(256)
     word_builder::append(out, "\{\"n\":" + word_from_int(ito.seq) + ",\"p\":[")

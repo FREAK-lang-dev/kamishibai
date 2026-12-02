@@ -80,7 +80,7 @@ Everything `kamishibai` exports in 0.1.0. `k` is a `Koma`, `ito` an `Ito`, `show
 |---|---|
 | `kamishibai_bind(app) -> Kamishibai` | bind as an akuma kenzoku (`kamishibai_on` is the 0.1 name) |
 | `kamishibai_answer(o) -> Ito` | the kenzoku arm's answer; run the pump on it (`perform` is the 0.1 name) |
-| `kamishibai_version() -> word` | `"0.2.0"` |
+| `kamishibai_version() -> word` | `"0.3.0"` |
 | `scene_param(k, name) -> word` | a `:name` / `*name` capture |
 | `travel(k, path)` | switch scenes after this turn |
 | `travel_link(k, path)` | `href` + travelling click, right after `el(k, "a")` |
@@ -96,3 +96,16 @@ Everything `kamishibai` exports in 0.1.0. `k` is a `Koma`, `ito` an `Ito`, `show
 | `press_from(prefix)` | the module the generated code imports from (`"kamishibai"`) |
 | `press_yes(b) -> word` | `"true"` / `"false"` (used by `{flag}` holes) |
 | `press_stage(k) -> bool` | generated: draws a pressed koma, false for other names |
+
+## Forms and live cues (0.3)
+
+| call | does |
+|---|---|
+| `cued_form(k) -> Offering` | supplies the current submit fields to Akuma's form extractors. Release it with `offering_release`. |
+| `errand(k, name, value) -> bool` | queues `errand:<name>` on this koma after the turn |
+| `call_js(k, name, value)` | sends a word to a browser handler registered by the app |
+| `encore(k, name, delay_ms, value) -> bool` | schedules `encore:<name>` on this koma |
+| `listen(k, topic)` | subscribes this draw to a process-local topic |
+| `broadcast(k, topic, value) -> int` | queues `broadcast:<topic>` on each connected listener in the show and returns the delivery count |
+
+See [Forms and live cues](14-live-features.md) for examples and queue limits.

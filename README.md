@@ -16,12 +16,12 @@ browser (kamishibai.js)  --events-->  akuma rift  -->  ito (one per tab)  -->  y
 - A click on one counter in a page sends one text patch: `["x",3,0,"Count: 6"]`.
 - Removing an item from a keyed list sends a remove and a reorder, not new HTML.
 - Pages are prerendered, so they read fine before (or without) JavaScript.
-- The browser half is one ~5 KB script (unminified) with no build step.
+- The browser half is one dependency-free script with no build step.
 
 ```toml
 [dependencies]
 akuma = "^0.10.0"
-kamishibai = "^0.2.0"
+kamishibai = "^0.3.0"
 ```
 
 Or write komas as `.koma` templates (see [Templates](#koma-templates)):
@@ -278,9 +278,17 @@ task main() {
 }
 ```
 
-On FREAK 0.15 a rift serves one connection at a time: one live tab, the
-plain `rift_next` loop. The script lets go of its socket when you leave a
-page, so links between pages work.
+Kamishibai requires FREAK 0.16. The plain `rift_next` loop serves one
+connection at a time. Use the Hyakki loop above for multiple tabs,
+broadcast, and delayed server cues.
+
+## Forms and live cues
+
+Use Akuma's form extractors and validation from a submit cue. Queue a
+server-side errand, call a registered browser handler after the DOM
+updates, schedule an `encore`, or broadcast to subscribed komas in other
+tabs. A brief reconnect can keep the scene's state. Try the guestbook in
+`examples/koma-shrine` and see the [live features guide](docs/14-live-features.md).
 
 ## The wire
 
@@ -292,11 +300,12 @@ Patches down (JSON): `{"n":seq,"p":[...]}` where each patch is one of
 set the address bar), `["g",path]` (load that page). Back/forward sends
 `e<TAB>seq<TAB>0<TAB>__travel<TAB>path`. Node 0 is `#ks-root`. `n` is the
 last event the server applied; the client won't let an older value
-overwrite an input you're still typing in.
+overwrite an input you're still typing in. The [wire guide](docs/10-the-wire.md)
+also covers the reconnect greeting and the browser call patch.
 
-## Limits (0.2)
+## Limits (0.3)
 
-- No server push yet (timers, other users): a page changes when its own tab sends an event.
+- Broadcast and reconnect state are local to the serving process.
 - State is words, ints, bools and word lists. Keep big data in your own tables and hold an id.
 - Captures and queries come as sent (no %XX decoding).
 - Event handlers and komas are names, not task values (V3.5). V4 will make them real values.
@@ -304,16 +313,13 @@ overwrite an input you're still typing in.
 
 ## Next
 
-0.3: forms with akuma-style validation, JS calls, errands (server-only work
-called from komas), server push, cross-tab broadcast, reconnect with state
-kept. Later, with a FREAK wasm target: komas running in the browser (kaze)
-and hybrid pages (musubi). Design notes and the 0.3 plan:
-[docs/design.md](https://github.com/FREAK-lang-dev/kamishibai/blob/main/docs/design.md)
+With a FREAK wasm target, the longer-term plan includes komas running in
+the browser (kaze) and hybrid pages (musubi). See the [design notes](docs/design.md).
 
 ## Develop
 
 ```sh
-freak test                    # cards, lifecycle, travel, press
+freak test                    # cards, lifecycle, travel, press, actions
 freak test --c                # same on the C backend
 python3 tools/gen_client.py   # after editing tools/kamishibai.js
 cd examples/hangar-bay && freak test && freak run   # http://127.0.0.1:8090

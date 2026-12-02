@@ -5,6 +5,7 @@
   <a @travel="/">home</a>
   <a @travel="/pilots/1">pilot 1</a>
   <a @travel="/pilots/2">pilot 2</a>
+  <a @travel="/live">guestbook</a>
 </nav>
 <h1>Koma shrine</h1>
 <koma:counter start="3"/>

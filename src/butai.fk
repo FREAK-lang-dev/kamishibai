@@ -1,14 +1,16 @@
 -- kamishibai::butai (舞台, the stage): wiring a show into an akuma app,
 -- the pump loop (perform / act / acting), events from the browser, and
 -- fake itos for tests.
-use akuma::{Akuma, Offering, kenzoku, redirect, rite_get, ritual_name, path_of, query_word, reply_html, reply_bytes, reply_text, possess, possessed, heed, heed_kind, chant, dispel, offering_fake}
+use akuma::{Akuma, Offering, kenzoku, redirect, rite_get, ritual_name, path_of, query_word, reply_html, reply_bytes, reply_text, possess, possess_patience, heed, heed_kind, chant, dispel, offering_fake}
 use self::kami::{Kamishibai, Ito, Koma, kamishibai_shows, ks_new_ito, ks_new_koma, ks_enqueue, ks_drop_koma, ks_leave, ks_release_ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_find_node, ks_children, ks_slot_find, ks_html, ks_kid, ks_mode_fake, ks_mode_prerender, ks_mode_live, ks_mode_done, ks_path_match, ks_json_word}
 use self::sabaki::{ks_commit_turn, ks_stage_html}
 use self::client::{ks_client_js}
+use self::signals::{ks_signal_step}
+use self::live::{ks_same_origin, ks_pick_session, ks_ack_session, ks_start_live, ks_wait_live, ks_live_read_done, ks_park_live}
 
 -- ---------------------------------------------------------------- the show
 
-task kamishibai_version() -> word { give back "0.2.0" }
+task kamishibai_version() -> word { give back "0.3.0" }
 
 -- Bind kamishibai to an akuma app as a kenzoku (plugin): serves
 -- /_ks/kamishibai.js and the /_ks/ito WebSocket. Then add scenes, and give
@@ -98,18 +100,50 @@ task perform(o: Offering) -> Ito {
         give back ito
     }
     -- the live thread
-    pilot ito = ks_new_ito(show, o, ks_mode_live())
+    pilot fresh = ks_new_ito(show, o, ks_mode_live())
     pilot wanted = query_word(o, "path", "/")
-    if not possess(o) {
-        ito.mode = ks_mode_done()
-        give back ito
+    if not ks_same_origin(o) {
+        reply_text(o, 403, "this socket is same-origin")
+        ks_discard(fresh)
+        give back fresh
     }
-    ks_open_target(ito, wanted)
+    if not possess(o) {
+        ks_discard(fresh)
+        give back fresh
+    }
+    pilot resume = query_word(o, "resume", "") == "1"
+    pilot mut token = ""
+    if resume {
+        possess_patience(o, 5000)
+        pilot hello = heed(o)
+        if heed_kind(o) != "text" or not hello.starts_with("r\t") or hello.length() > 66 {
+            dispel(o, 1008, "expected a resume greeting")
+            ks_discard(fresh)
+            give back fresh
+        }
+        possess_patience(o, 0)
+        token = hello.substring(2, hello.length() - 2)
+    }
+    pilot ito = ks_pick_session(fresh, wanted, token)
+    if ito.root >= 0 {
+        array_push(ito.patches, "[\"h\",0," + ks_json_word(ks_stage_html(ito)) + "]")
+        array_push(ito.patches, "[\"T\"," + ks_json_word(ito.title) + "]")
+    } else {
+        ks_open_target(ito, wanted)
+    }
     if ito.root < 0 {
         dispel(o, 1008, "no scene at " + ito.path)
-        ito.mode = ks_mode_done()
+        ks_discard(ito)
+        give back ito
     }
+    ks_start_live(ito)
+    ks_ack_session(ito, resume)
     give back ito
+}
+
+task ks_discard(ito: Ito) -> void {
+    ito.mode = ks_mode_done()
+    ks_release_ito(ito)
 }
 
 -- Open "path?query".
@@ -165,6 +199,7 @@ task ks_end_draw(ito: Ito) -> void {
         ito.cue_name = ""
         ito.cue_value = ""
         ito.cue_key = ""
+        ito.cue_event = ""
     }
     if array_get(ito.k_alive, k) == "2" {
         -- the curtain run is over
@@ -198,8 +233,11 @@ task ks_begin_draw(ito: Ito, k: int) -> bool {
         ito.cue_name = "curtain"
         ito.cue_value = ""
         ito.cue_key = ""
+        ito.cue_event = ""
         give back true
     }
+    array_release(ks_geti(ito.k_topics, k))
+    ks_seti(ito.k_topics, k, array_new())
     if array_get(ito.k_drawn, k) == "0" {
         array_set(ito.k_drawn, k, "1")
         array_push(ito.drawn, word_from_int(k))
@@ -227,30 +265,33 @@ task act(ito: Ito) -> bool {
             pilot frame = ks_commit_turn(ito)
             if frame != "" {
                 ito.last_frame = frame
-                array_push(ito.frames, frame)
+                ito.frame_count += 1
+                if ito.mode == ks_mode_fake() { array_push(ito.frames, frame) }
             }
             if ito.mode == ks_mode_prerender() {
                 reply_html(ito.o, 200, ks_page(ito))
-                ito.mode = ks_mode_done()
-                ks_release_ito(ito)
+                ks_discard(ito)
                 give back false
             }
-            if ito.mode == ks_mode_fake() { give back false }
-            -- live
-            if frame != "" {
-                if not chant(ito.o, frame) {
-                    ito.mode = ks_mode_done()
-                    ks_release_ito(ito)
+            if ito.mode == ks_mode_fake() {
+                if not ks_signal_step(ito) { give back false }
+            } else {
+                if frame != "" and not chant(ito.o, frame) {
+                    ks_park_live(ito)
                     give back false
                 }
+                ks_live_read_done(ito)
+                if not ks_signal_step(ito) {
+                    if not ks_wait_live(ito) {
+                        ks_park_live(ito)
+                        give back false
+                    }
+                    if ito.live.received {
+                        ito.live.processed = true
+                        ks_hear(ito, ito.live.message)
+                    }
+                }
             }
-            pilot msg = heed(ito.o)
-            if heed_kind(ito.o) == "closed" or not possessed(ito.o) {
-                ito.mode = ks_mode_done()
-                ks_release_ito(ito)
-                give back false
-            }
-            if heed_kind(ito.o) == "text" { ks_hear(ito, msg) }
         }
     }
     give back false
@@ -309,7 +350,7 @@ task ks_page(ito: Ito) -> word {
     pilot show = ito.show
     pilot mut target = ito.path
     if ito.query != "" { target = target + "?" + ito.query }
-    give back "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + ks_html(ito.title) + "</title><style>ks-koma\{display:contents\}</style>" + show.head + "</head><body><div id=\"ks-root\" data-ks-path=\"" + ks_html(target) + "\">" + ito.root_html + "</div><script src=\"/_ks/kamishibai.js\" defer></script></body></html>\n"
+    give back "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + ks_html(ito.title) + "</title><style>ks-koma\{display:contents\}</style>" + show.head + "</head><body><div id=\"ks-root\" data-ks-path=\"" + ks_html(target) + "\">" + ito.root_html + "</div><script src=\"/_ks/kamishibai.js?v=" + kamishibai_version() + "\" defer></script></body></html>\n"
 }
 
 -- ---------------------------------------------------------------- events
@@ -383,6 +424,7 @@ task ks_dispatch(ito: Ito, node: int, event: word, value: word) -> bool {
     ito.cue_name = cue_name
     ito.cue_value = value
     ito.cue_key = ks_key_or_koma(ito, koma, card, at)
+    ito.cue_event = event
     ks_enqueue(ito, koma)
     give back true
 }
@@ -483,7 +525,7 @@ task ito_html(ito: Ito) -> word { give back ks_stage_html(ito) }
 task ito_frame(ito: Ito) -> word { give back ito.last_frame }
 
 -- How many frames have been sent.
-task ito_frames(ito: Ito) -> int { give back array_len(ito.frames) }
+task ito_frames(ito: Ito) -> int { give back ito.frame_count }
 
 -- How many komas are on stage.
 task ito_komas(ito: Ito) -> int {

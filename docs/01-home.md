@@ -19,7 +19,7 @@ In a kamishibai show the storyteller slides picture cards into a little wooden f
 | **bind** | two-way binding on an input | `@bind` |
 | **curtain** | the last run of a koma leaving the page | `Dispose` |
 
-- Pure FREAK (V3.5, FREAK 0.15 and 0.16) plus one ~6 KB browser script, tested on the LLVM and C backends.
+- Pure FREAK (FREAK 0.16) plus one dependency-free browser script, tested on the LLVM and C backends.
 - Write komas in FREAK or as Razor-like `.koma` templates; pages with `:id` captures and in-place `travel`; many live tabs on 0.16 + hyakki.
 - A click on one counter sends one text patch. Removing an item from a keyed list sends a remove and a reorder, not new HTML.
 - Pages are prerendered: they read fine before the script loads.
@@ -28,13 +28,13 @@ In a kamishibai show the storyteller slides picture cards into a little wooden f
 ## Install
 
 ```sh
-freak hangar add kamishibai ^0.2.0
+freak hangar add kamishibai "^0.3.0"
 ```
 
 ```toml
 [dependencies]
 akuma = "^0.10.0"
-kamishibai = "^0.2.0"
+kamishibai = "^0.3.0"
 ```
 
 ## Quick start
