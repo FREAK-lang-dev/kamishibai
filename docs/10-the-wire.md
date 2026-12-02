@@ -1,6 +1,6 @@
 # The wire
 
-One WebSocket per tab, at `/_ks/ito?resume=1&path=<the page path and query>`. The client greets the server with `r<TAB><token>`. The token is empty on the first connection. Clients that omit `resume=1` use the 0.2 handshake and start a fresh circuit.
+One WebSocket per tab, at `/_ks/ito?resume=1&path=<the page path and query>`. The client greets the server with `r<TAB><token><TAB><last revision>`. The token is empty and the revision is zero on the first connection. Clients that omit `resume=1` use the 0.2 handshake and start a fresh circuit.
 
 ## Events (browser to server)
 
@@ -15,7 +15,7 @@ e<TAB>seq<TAB>node<TAB>event<TAB>value
 ## Patches (server to browser)
 
 ```text
-{"n":seq,"p":[patch, patch, ...]}
+{"n":seq,"v":revision,"p":[patch, patch, ...]}
 ```
 
 | patch | does |
@@ -31,13 +31,13 @@ e<TAB>seq<TAB>node<TAB>event<TAB>value
 | `["s", token]` | the server accepted the greeting and returned the token for a later reconnect |
 | `["j", handler, value]` | call the browser's registered handler after the DOM patches |
 
-`n` is the last event the server had applied. If you've typed since, the script won't let that frame overwrite the value of the field you're in.
+`n` is the last event the server had applied. If you've typed since, the script preserves the value of your focused field. The revision `v` tracks the patch stream across reconnects.
 
 ## The page
 
 A scene's GET answers a full page: your `kamishibai_head`, the prerendered body inside `<div id="ks-root" data-ks-path="...">`, and `<script src="/_ks/kamishibai.js" defer>`. When the socket opens the server draws the scene again and sends one `h` patch for the root, then patches from there.
 
-If the socket drops, the script reconnects, backing off up to 10 seconds. When the [resume checks](14-live-features.md#reconnect) succeed, the server sends a fresh DOM snapshot from the retained circuit. Otherwise it starts a fresh circuit.
+If the socket drops, the script reconnects, backing off up to 10 seconds. When the [resume checks](14-live-features.md#reconnect) succeed, the server replays missed DOM patches before sending the new greeting acknowledgement. If the requested patches have aged out, the server sends a snapshot of the retained DOM. An expired or invalid token starts a fresh circuit.
 
 ## Why not JSON both ways?
 

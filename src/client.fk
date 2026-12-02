@@ -2,7 +2,7 @@
 -- tools/gen_client.py. Don't edit by hand.
 
 task ks_client_js() -> word {
-    pilot out = word_builder::with_capacity(6982)
+    pilot out = word_builder::with_capacity(7065)
     word_builder::append(out, "// kamishibai.js: the storyteller's hands in the browser.\n")
     word_builder::append(out, "// Applies the patches the server sends and reports events back.\n")
     word_builder::append(out, "// One socket per tab, no build step, no dependencies.\n")
@@ -11,7 +11,7 @@ task ks_client_js() -> word {
     word_builder::append(out, "  var root = document.getElementById(\"ks-root\");\n")
     word_builder::append(out, "  if (!root || !window.WebSocket) return;\n")
     word_builder::append(out, "  var seq = 0, sock = null, banner = null, tries = 0, leaving = false;\n")
-    word_builder::append(out, "  var resumeToken = \"\", ready = false, retry = null;\n")
+    word_builder::append(out, "  var resumeToken = \"\", revision = 0, ready = false, retry = null;\n")
     word_builder::append(out, "  var handlers = Object.create(null);\n")
     word_builder::append(out, "  var EVENTS = [\"click\", \"dblclick\", \"input\", \"change\", \"submit\", \"keydown\", \"focusin\", \"focusout\"];\n")
     word_builder::append(out, "\n")
@@ -127,7 +127,7 @@ task ks_client_js() -> word {
     word_builder::append(out, "    opened.onopen = function () \{\n")
     word_builder::append(out, "      if (sock !== opened || leaving) return;\n")
     word_builder::append(out, "      seq = 0;\n")
-    word_builder::append(out, "      opened.send(\"r\\t\" + resumeToken);\n")
+    word_builder::append(out, "      opened.send(\"r\\t\" + resumeToken + \"\\t\" + revision);\n")
     word_builder::append(out, "    \};\n")
     word_builder::append(out, "    opened.onmessage = function (m) \{\n")
     word_builder::append(out, "      if (sock !== opened || leaving) return;\n")
@@ -135,6 +135,7 @@ task ks_client_js() -> word {
     word_builder::append(out, "      try \{ f = JSON.parse(m.data); \} catch (e) \{ return; \}\n")
     word_builder::append(out, "      var stale = typeof f.n === \"number\" && f.n < seq;\n")
     word_builder::append(out, "      (f.p || []).forEach(function (p) \{ apply(p, stale); \});\n")
+    word_builder::append(out, "      if (typeof f.v === \"number\") revision = f.v;\n")
     word_builder::append(out, "      if (ready) \{ tries = 0; if (banner) banner.hidden = true; \}\n")
     word_builder::append(out, "    \};\n")
     word_builder::append(out, "    opened.onclose = function () \{\n")

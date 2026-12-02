@@ -26,7 +26,7 @@ if cued(k, "save") {
 
 `errand(k, "save", value)` queues a named cue on the same koma after the current turn commits. Handle `cued(k, "errand:save")` and read the payload with `cued_value(k)`. Errands run in the stage pump. Keep that code short or hand longer work to the app's own workers.
 
-`call_js(k, "saved", value)` runs the browser's registered handler after the turn's DOM patches. Register the handler from your browser script after the Kamishibai script loads.
+`kotodama(k, "saved", value)` runs the browser's registered handler after the turn's DOM patches. Register the handler from your browser script after the Kamishibai script loads.
 
 ```js
 kamishibai.register("saved", (value, root) => {
@@ -38,13 +38,16 @@ The payload is a string. Register handlers for the operations your app needs and
 
 ## Timers and broadcast
 
-- `encore(k, "refresh", 250, value)` schedules `cued(k, "encore:refresh")` after 250 milliseconds even when the browser is idle. A delay of zero queues it for the next turn. Positive delays need a serving oni and can be up to 30 seconds. Each circuit can have up to 32 delayed cues pending. The call returns false when it cannot queue the cue.
+- `encore(ito, koma_id)` wakes the stage pump and redraws that koma with `cued(k, "encore")`. A worker running in the same oni scheduler can call it with the handles from `koma_ito(k)` and `koma_id(k)`.
+- `encore_after(k, "refresh", 250, value)` schedules `cued(k, "encore:refresh")` after 250 milliseconds even when the browser is idle. A delay of zero queues it for the next turn. Positive delays need a serving oni and can be up to 30 seconds. Each circuit can have up to 32 delayed cues pending. The call returns false when it cannot queue the cue.
 - `listen(k, "guestbook")` subscribes the koma for this draw. Call it each draw while the subscription should remain active.
 - `broadcast(k, "guestbook", value)` queues `cued(k, "broadcast:guestbook")` on the connected listeners in the same show, including the sender if it listens. It returns the number of queued deliveries. Each circuit can queue up to 128 server cues at once. The app chooses topics and checks who may publish or listen.
 
 ## Reconnect
 
-After a connection drops, the browser can reattach to the same scene within 30 seconds while its circuit remains in the cache. A circuit can only be claimed with its resume token and matching request identity. The cache keeps up to 64 disconnected circuits per server process. A reload, a different scene or request identity, an eviction, or a server restart starts a fresh circuit. The browser sends only new events after reconnecting.
+After a connection drops, the browser can reattach to the same scene within 30 seconds while its circuit remains in the cache. A circuit can only be claimed with its resume token and matching request identity. The cache keeps up to 64 disconnected circuits per server process. The server replays up to 32 missed DOM patch frames of up to 32 KiB each. If the history has a gap, it sends a snapshot from the retained state. Browser calls and outbound events are never replayed. A reload, a different scene or request identity, an eviction, or a server restart starts a fresh circuit.
+
+Each live circuit allows 4,096 state slots, 256 KiB of slot names and values, 4,096 koma IDs, and 100,000 node IDs over its lifetime. Incoming events are limited to 16 KiB and outgoing patch frames to 1 MiB. A circuit that exceeds a limit closes and releases its state.
 
 ## Try it
 

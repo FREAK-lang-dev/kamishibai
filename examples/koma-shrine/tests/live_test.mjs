@@ -15,7 +15,7 @@ async function until(find, detail) {
   assert.fail(detail());
 }
 
-async function connect(token = "", path = "/live", resume = true) {
+async function connect(token = "", path = "/live", resume = true, revision = null) {
   const url = new URL("/_ks/ito", base);
   url.protocol = "ws:";
   url.searchParams.set("path", path);
@@ -24,16 +24,27 @@ async function connect(token = "", path = "/live", resume = true) {
   sockets.push(socket);
   const patches = [];
   let seq = 0;
-  socket.addEventListener("message", ({ data }) => patches.push(...JSON.parse(data).p));
-  if (resume) socket.addEventListener("open", () => socket.send("r\t" + token));
+  let latest = 0;
+  socket.addEventListener("message", ({ data }) => {
+    const frame = JSON.parse(data);
+    patches.push(...frame.p);
+    latest = frame.v;
+  });
+  if (resume) socket.addEventListener("open", () => {
+    const greeting = revision === null ? ["r", token] : ["r", token, revision];
+    socket.send(greeting.join("\t"));
+  });
+  const closed = new Promise((resolve) => socket.addEventListener("close", (event) => resolve(event.code)));
   const waitPatch = (test) => until(() => patches.find(test), () => JSON.stringify({ state: socket.readyState, patches }));
   const hello = resume ? await waitPatch((p) => p[0] === "s") : null;
-  const [, , html] = await waitPatch((p) => p[0] === "h" && p[1] === 0);
+  const snapshot = revision === null ? await waitPatch((p) => p[0] === "h" && p[1] === 0) : null;
   return {
     token: hello?.[1],
-    html,
+    html: snapshot?.[2],
     patches,
     waitPatch,
+    closed,
+    get revision() { return latest; },
     send(id, type, value = "") { socket.send(["e", ++seq, id, type, value].join("\t")); },
     async close() {
       socket.close(1000);
@@ -75,6 +86,7 @@ try {
   assert.notEqual(first.token, second.token);
   assert.match(oldClient.html, /Shrine guestbook/);
   assert.equal(oldClient.patches.some((p) => p[0] === "s"), false);
+  const initialRevision = first.revision;
 
   first.send(node(first.html, "form", "submit"), "submit", "name=");
   await first.waitPatch(text("Enter a name of 1 to 40 characters."));
@@ -99,6 +111,12 @@ try {
   await sleep(100);
   const wrongScene = await connect(first.token, "/");
   assert.notEqual(wrongScene.token, first.token);
+  const replayed = await connect(first.token, "/live", true, initialRevision);
+  assert.equal(replayed.token, first.token);
+  assert.ok(replayed.patches.some(text("Signed as Alice & Bob")));
+  assert.equal(replayed.patches.some((p) => p[0] === "h" || p[0] === "j"), false);
+  await replayed.close();
+  await sleep(100);
   const resumed = await connect(first.token);
   assert.equal(resumed.token, first.token);
   assert.match(resumed.html, /Signed as Alice &amp; Bob/);
@@ -106,7 +124,12 @@ try {
   const signer = "Cătălin 🦉";
   resumed.send(node(resumed.html, "form", "submit"), "submit", "name=" + encodeURIComponent(signer));
   await second.waitPatch(text(signer + " signed the guestbook"));
-  console.log("live: forms, browser call, idle broadcast, timer, and resume passed");
+
+  const oversized = await connect();
+  oversized.send(node(oversized.html, "form", "submit"), "submit", "name=" + "a".repeat(16384));
+  const closeCode = await Promise.race([oversized.closed, sleep(5000, 0, { ref: false })]);
+  assert.equal(closeCode, 1009);
+  console.log("live: forms, browser call, idle broadcast, timer, patch replay, resume fallback, and event limit passed");
 } finally {
   for (const socket of sockets) {
     if (socket.readyState !== WebSocket.CLOSED) socket.close();

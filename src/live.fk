@@ -1,5 +1,5 @@
 -- Live circuits, one reader per connection and one stage pump per circuit.
-use akuma::{Offering, header, heed, heed_kind, possessed}
+use akuma::{Offering, header, heed, heed_kind, possessed, chant}
 use hyakki::{detach, reunite}
 use std::crypto::{crypto_sha256}
 use std::random::{random_secure_hex}
@@ -90,6 +90,23 @@ task ks_ack_session(ito: Ito, resume: bool) -> void {
         if ito.live.identity != "" { ito.live.token = random_secure_hex(32) }
     }
     array_push(ito.patches, "[\"s\"," + ks_json_word(ito.live.token) + "]")
+}
+
+-- A reconnect normally replays only the missed DOM patches. If the
+-- browser is farther behind than the ring, the caller sends a snapshot.
+task ks_can_replay(ito: Ito, revision: int) -> bool {
+    if revision < 1 or revision > ito.frame_count or ito.frame_count - revision > 32 { give back false }
+    for each n in revision..ito.frame_count {
+        if array_get(ito.live.replay, n % 32) == "" { give back false }
+    }
+    give back true
+}
+
+task ks_replay(ito: Ito, revision: int) -> bool {
+    for each n in revision..ito.frame_count {
+        if not chant(ito.o, array_get(ito.live.replay, n % 32)) { give back false }
+    }
+    give back true
 }
 
 task ks_start_live(ito: Ito) -> void {
@@ -191,12 +208,21 @@ task ks_ring_encore(slot: int) -> void {
     timer.value = ""
 }
 
--- Schedule a server cue. Zero queues it after the current turn. Delayed
+-- Wake a koma from outside its draw, for example after a worker finishes.
+task encore(ito: Ito, koma: int) -> bool {
+    if ito.released or koma < 0 or koma >= array_len(ito.k_alive) { give back false }
+    if ito.mode != ks_mode_live() and ito.mode != ks_mode_fake() and ito.live.expires == 0 { give back false }
+    if not ks_queue_signal(ito, koma, "encore", "") { give back false }
+    ks_wake_stage(ito)
+    give back true
+}
+
+-- Schedule a named server cue. Zero queues it after the current turn. Delayed
 -- cues need a serving oni and are limited to 32 per circuit and 30 seconds.
-task encore(k: Koma, name: word, delay_ms: int, value: word) -> bool {
+task encore_after(k: Koma, name: word, delay_ms: int, value: word) -> bool {
     pilot ito = k.ito
-    if name == "" or delay_ms < 0 or delay_ms > 30000 { give back false }
-    if ito.mode != ks_mode_live() and ito.mode != ks_mode_fake() { give back false }
+    if name == "" or name.length() + value.length() > 16384 or delay_ms < 0 or delay_ms > 30000 { give back false }
+    if ito.released or (ito.mode != ks_mode_live() and ito.mode != ks_mode_fake()) { give back false }
     pilot cue_name = "encore:" + name
     if delay_ms == 0 { give back ks_queue_signal(ito, k.id, cue_name, value) }
     if ito.live.pump == 0 or ito.live.timers >= 32 or array_get(ito.k_alive, k.id) != "1" { give back false }

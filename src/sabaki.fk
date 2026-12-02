@@ -326,19 +326,37 @@ task ks_commit_turn(ito: Ito) -> word {
     for each i in 0..array_len(drawn) { array_set(ito.k_drawn, array_get(drawn, i).to_int(), "0") }
     array_release(ito.drawn)
     ito.drawn = array_new()
+    pilot dom_patches = array_len(ito.patches)
     for each i in 0..array_len(ito.effects) { array_push(ito.patches, array_get(ito.effects, i)) }
     array_release(ito.effects)
     ito.effects = array_new()
     if array_len(ito.patches) == 0 { give back "" }
-    pilot out = word_builder::with_capacity(256)
-    word_builder::append(out, "\{\"n\":" + word_from_int(ito.seq) + ",\"p\":[")
-    for each i in 0..array_len(ito.patches) {
-        if i > 0 { word_builder::append(out, ",") }
-        word_builder::append(out, array_get(ito.patches, i))
+    pilot frame = ks_frame(ito, array_len(ito.patches), false)
+    if ito.live.token != "" {
+        pilot index = ito.frame_count % 32
+        if index == array_len(ito.live.replay) { array_push(ito.live.replay, "") }
+        pilot mut retained = ""
+        if frame.length() <= 32768 { retained = ks_frame(ito, dom_patches, true) }
+        array_set(ito.live.replay, index, retained)
     }
-    word_builder::append(out, "]\}")
     array_release(ito.patches)
     ito.patches = array_new()
+    give back frame
+}
+
+task ks_frame(ito: Ito, count: int, replay: bool) -> word {
+    pilot out = word_builder::with_capacity(256)
+    word_builder::append(out, "\{\"n\":" + word_from_int(ito.seq) + ",\"v\":" + word_from_int(ito.frame_count + 1) + ",\"p\":[")
+    pilot mut comma = ""
+    for each i in 0..count {
+        pilot patch = array_get(ito.patches, i)
+        if not replay or not patch.starts_with("[\"s\",") {
+            word_builder::append(out, comma)
+            word_builder::append(out, patch)
+            comma = ","
+        }
+    }
+    word_builder::append(out, "]\}")
     give back word_builder::finish(out)
 }
 

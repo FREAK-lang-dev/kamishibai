@@ -103,8 +103,9 @@ Everything `kamishibai` exports in 0.1.0. `k` is a `Koma`, `ito` an `Ito`, `show
 |---|---|
 | `cued_form(k) -> Offering` | supplies the current submit fields to Akuma's form extractors. Release it with `offering_release`. |
 | `errand(k, name, value) -> bool` | queues `errand:<name>` on this koma after the turn |
-| `call_js(k, name, value)` | sends a word to a browser handler registered by the app |
-| `encore(k, name, delay_ms, value) -> bool` | schedules `encore:<name>` on this koma |
+| `kotodama(k, name, value)` | sends a word to a browser handler registered by the app |
+| `encore(ito, koma_id) -> bool` | queues a redraw with the `encore` cue |
+| `encore_after(k, name, delay_ms, value) -> bool` | schedules `encore:<name>` on this koma |
 | `listen(k, topic)` | subscribes this draw to a process-local topic |
 | `broadcast(k, topic, value) -> int` | queues `broadcast:<topic>` on each connected listener in the show and returns the delivery count |
 

@@ -3,7 +3,8 @@ use akuma::{summon, akuma_quiet, form_must, form_must_int, form_all, complain, r
 use self::butai::{kamishibai_bind, scene, ito_fake, act, acting, fake_cue, ito_html, ito_frame, ito_release}
 use self::kami::{Koma, Ito, cued, cued_value, cue, el, shut, el_ink, hold_word, stir_word}
 use self::forms::{cued_form}
-use self::signals::{call_js, errand}
+use self::signals::{kotodama, errand}
+use self::live::{encore}
 
 task stage(k: Koma) -> void {
     pilot mut status = hold_word(k, "status", "waiting")
@@ -23,8 +24,9 @@ task stage(k: Koma) -> void {
     }
     if cued(k, "errand:save") {
         status = stir_word(k, "status", cued_value(k))
-        call_js(k, "saved", status)
+        kotodama(k, "saved", status)
     }
+    if cued(k, "encore") { status = stir_word(k, "status", "repainted from outside the draw") }
     el(k, "form")
     cue(k, "submit", "save")
     el_ink(k, "p", status)
@@ -50,6 +52,9 @@ task main() {
     test_assert("errand changed escaped HTML", ito_html(ito).contains("A+B &lt;ok&gt; x2"))
     pilot frame = ito_frame(ito)
     test_assert("browser call follows the draw patch", frame.contains("[\"x\",") and frame.ends_with(",[\"j\",\"saved\",\"A+B \\u003cok> x2\"]]\}"))
+    test_assert("external encore queued", encore(ito, 0))
+    pump(ito)
+    test_assert("external encore drew the koma", ito_html(ito).contains("repainted from outside the draw"))
     ito_release(ito)
     say "actions: ok"
 }

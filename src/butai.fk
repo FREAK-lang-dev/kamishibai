@@ -2,11 +2,11 @@
 -- the pump loop (perform / act / acting), events from the browser, and
 -- fake itos for tests.
 use akuma::{Akuma, Offering, kenzoku, redirect, rite_get, ritual_name, path_of, query_word, reply_html, reply_bytes, reply_text, possess, possess_patience, heed, heed_kind, chant, dispel, offering_fake}
-use self::kami::{Kamishibai, Ito, Koma, kamishibai_shows, ks_new_ito, ks_new_koma, ks_enqueue, ks_drop_koma, ks_leave, ks_release_ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_find_node, ks_children, ks_slot_find, ks_html, ks_kid, ks_mode_fake, ks_mode_prerender, ks_mode_live, ks_mode_done, ks_path_match, ks_json_word}
+use self::kami::{Kamishibai, Ito, Koma, kamishibai_shows, ks_new_ito, ks_new_koma, ks_enqueue, ks_drop_koma, ks_leave, ks_release_ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_find_node, ks_children, ks_store_slot, ks_html, ks_kid, ks_mode_fake, ks_mode_prerender, ks_mode_live, ks_mode_done, ks_path_match, ks_json_word, ks_split}
 use self::sabaki::{ks_commit_turn, ks_stage_html}
 use self::client::{ks_client_js}
 use self::signals::{ks_signal_step}
-use self::live::{ks_same_origin, ks_pick_session, ks_ack_session, ks_start_live, ks_wait_live, ks_live_read_done, ks_park_live}
+use self::live::{ks_same_origin, ks_pick_session, ks_ack_session, ks_start_live, ks_wait_live, ks_live_read_done, ks_park_live, ks_can_replay, ks_replay}
 
 -- ---------------------------------------------------------------- the show
 
@@ -113,21 +113,31 @@ task perform(o: Offering) -> Ito {
     }
     pilot resume = query_word(o, "resume", "") == "1"
     pilot mut token = ""
+    pilot mut revision = 0
     if resume {
         possess_patience(o, 5000)
         pilot hello = heed(o)
-        if heed_kind(o) != "text" or not hello.starts_with("r\t") or hello.length() > 66 {
+        if heed_kind(o) != "text" or not hello.starts_with("r\t") or hello.length() > 86 {
             dispel(o, 1008, "expected a resume greeting")
             ks_discard(fresh)
             give back fresh
         }
         possess_patience(o, 0)
-        token = hello.substring(2, hello.length() - 2)
+        pilot fields = ks_split(hello, "\t")
+        token = fields[1]
+        if fields.length() == 3 { revision = fields[2].to_int() }
     }
     pilot ito = ks_pick_session(fresh, wanted, token)
     if ito.root >= 0 {
-        array_push(ito.patches, "[\"h\",0," + ks_json_word(ks_stage_html(ito)) + "]")
-        array_push(ito.patches, "[\"T\"," + ks_json_word(ito.title) + "]")
+        if ks_can_replay(ito, revision) {
+            if not ks_replay(ito, revision) {
+                ks_park_live(ito)
+                give back ito
+            }
+        } else {
+            array_push(ito.patches, "[\"h\",0," + ks_json_word(ks_stage_html(ito)) + "]")
+            array_push(ito.patches, "[\"T\"," + ks_json_word(ito.title) + "]")
+        }
     } else {
         ks_open_target(ito, wanted)
     }
@@ -276,6 +286,12 @@ task act(ito: Ito) -> bool {
             if ito.mode == ks_mode_fake() {
                 if not ks_signal_step(ito) { give back false }
             } else {
+                if ks_over_limit(ito, frame) {
+                    ito.live.token = ""
+                    dispel(ito.o, 1009, "circuit capacity exceeded")
+                    ks_park_live(ito)
+                    give back false
+                }
                 if frame != "" and not chant(ito.o, frame) {
                     ks_park_live(ito)
                     give back false
@@ -295,6 +311,10 @@ task act(ito: Ito) -> bool {
         }
     }
     give back false
+}
+
+task ks_over_limit(ito: Ito, frame: word) -> bool {
+    give back ito.error != "" or array_len(ito.k_name) > 4096 or ito.next_node > 100001 or frame.length() > 1048576
 }
 
 -- A pending travel, between turns. Phase 0: say goodbye (curtain runs for
@@ -358,6 +378,10 @@ task ks_page(ito: Ito) -> word {
 -- One message from the browser: "e<TAB>seq<TAB>node<TAB>event<TAB>value".
 task ks_hear(ito: Ito, msg: word) -> void {
     pilot n = msg.length()
+    if n > 16384 {
+        ito.error = "event capacity exceeded"
+        give back
+    }
     pilot mut fields: List<word> = []
     pilot mut start = 0
     for each i in 0..n {
@@ -430,16 +454,7 @@ task ks_dispatch(ito: Ito, node: int, event: word, value: word) -> bool {
 }
 
 task ks_write_slot(ito: Ito, koma: int, name: word, value: word) -> void {
-    pilot h = ks_geti(ito.k_slots, koma)
-    pilot at = ks_slot_find(h, name)
-    if at >= 0 {
-        if array_get(h, at) == value { give back }
-        array_set(h, at, value)
-    } else {
-        array_push(h, name)
-        array_push(h, value)
-    }
-    ks_enqueue(ito, koma)
+    if ks_store_slot(ito, ks_geti(ito.k_slots, koma), name, value) { ks_enqueue(ito, koma) }
 }
 
 -- The key of the element at op `at`, of its nearest keyed ancestor, or

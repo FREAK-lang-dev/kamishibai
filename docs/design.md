@@ -9,8 +9,8 @@ so everyone working on the package can read it.
 | Release | Status |
 |---|---|
 | 0.1.0 "maku" | Published on Hangar 2026-11-25. Tag `v0.1.0`. |
-| 0.2.0 "utsushi" | Built on `main`, suites green on LLVM + C, not yet published. Shipped `.koma` templates + the press, `travel`, `:id` / `*rest` scene captures, akuma 0.10 kenzoku wiring, many tabs on 0.16 + hyakki. |
-| 0.3 "en" | **Next.** See [The 0.3 plan](#the-03-plan). |
+| 0.2.0 "utsushi" | Published on Hangar. Shipped `.koma` templates and the press, `travel`, route captures, Akuma 0.10 kenzoku wiring and many tabs on FREAK 0.16 with Hyakki. |
+| 0.3.0 "en" | See [Forms and live cues](14-live-features.md) for the shipped API and limits. |
 
 Names changed while building, so some code below uses the design-time names:
 
@@ -346,8 +346,8 @@ task switchboard(o: Offering) -> void {
 | Release | Scope | Runs on |
 |---|---|---|
 | **0.1 "maku"** (curtain up), published | komas, builder API, hold/stir state, gifts, cues, bind, keyed lists, diff + patches, `kamishibai.js`, prerender, akuma wiring, `ito_fake` tests, example hangar-bay | 0.15+ (one tab), 0.16 + hyakki (many) |
-| **0.2 "utsushi"**, built | `.koma` templates + press, `travel` navigation, scene captures, kenzoku plugin wiring, many tabs checked live | same, akuma ^0.10 |
-| **0.3 "en"**, next | server push (`encore`), cross-tab broadcast (chat, presence), reconnect with state kept for N seconds, timer pushes from onis, per-ito memory caps; forms with validation curses, `kotodama` JS calls, errands | 0.16 + hyakki |
+| **0.2 "utsushi"**, published | `.koma` templates + press, `travel` navigation, scene captures, kenzoku plugin wiring, many tabs checked live | same, akuma ^0.10 |
+| **0.3 "en"** | server push (`encore`), cross-tab broadcast, reconnect with state kept for 30 seconds, timer pushes from onis, per-ito limits, Akuma form validation, `kotodama` and errands | 0.16 + hyakki |
 | **1.x on V4** | handlers as closures, shapes as koma state, `dyn` komas, no switchboard; kaze (wasm) and musubi (hybrid) once FREAK has a `wasm32` target | V4 |
 
 ## Decisions (TeRiRi, 2026-11-25)

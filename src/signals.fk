@@ -4,6 +4,7 @@ use self::kami::{Ito, Koma, ks_enqueue, ks_mode_fake, ks_mode_live, ks_json_word
 -- queued signals so a slow tab cannot accumulate unlimited messages.
 task ks_queue_signal(ito: Ito, id: int, name: word, value: word) -> bool {
     if ito.released or array_get(ito.k_alive, id) != "1" { give back false }
+    if name.length() + value.length() > 16384 { give back false }
     if array_len(ito.signals) / 3 >= 128 {
         if ito.signal_pos == 0 { give back false }
         pilot pending = array_new()
@@ -51,7 +52,7 @@ task errand(k: Koma, name: word, value: word) -> bool {
 }
 
 -- Call a browser handler registered by the app. Arguments are words.
-task call_js(k: Koma, name: word, value: word) -> void {
+task kotodama(k: Koma, name: word, value: word) -> void {
     if name == "" or (k.ito.mode != ks_mode_live() and k.ito.mode != ks_mode_fake()) { give back }
     if k.ito.released or array_get(k.ito.k_alive, k.id) != "1" { give back }
     array_push(k.ito.effects, "[\"j\"," + ks_json_word(name) + "," + ks_json_word(value) + "]")

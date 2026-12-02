@@ -6,7 +6,7 @@
   var root = document.getElementById("ks-root");
   if (!root || !window.WebSocket) return;
   var seq = 0, sock = null, banner = null, tries = 0, leaving = false;
-  var resumeToken = "", ready = false, retry = null;
+  var resumeToken = "", revision = 0, ready = false, retry = null;
   var handlers = Object.create(null);
   var EVENTS = ["click", "dblclick", "input", "change", "submit", "keydown", "focusin", "focusout"];
 
@@ -122,7 +122,7 @@
     opened.onopen = function () {
       if (sock !== opened || leaving) return;
       seq = 0;
-      opened.send("r\t" + resumeToken);
+      opened.send("r\t" + resumeToken + "\t" + revision);
     };
     opened.onmessage = function (m) {
       if (sock !== opened || leaving) return;
@@ -130,6 +130,7 @@
       try { f = JSON.parse(m.data); } catch (e) { return; }
       var stale = typeof f.n === "number" && f.n < seq;
       (f.p || []).forEach(function (p) { apply(p, stale); });
+      if (typeof f.v === "number") revision = f.v;
       if (ready) { tries = 0; if (banner) banner.hidden = true; }
     };
     opened.onclose = function () {
