@@ -1,31 +1,8 @@
 # .koma templates
 
-Write komas as Razor-like templates and press them into FREAK:
-
-```text
-@-- komas/roster.koma
-@koma roster
-@hold words names
-@hold word draft
-@cue add {
-    if draft != "" {
-        names.push(draft)
-        stir names = names
-    }
-    stir draft = ""
-}
-<input placeholder="callsign" @bind="draft" @keydown:Enter="add">
-<ul>
-@each n in names {
-  <li @key="{n}">{n} <button @click="drop">x</button></li>
-}
-</ul>
-@if names.length() == 0 {
-<p>nobody on deck</p>
-} @else {
-<koma:badge count="{names.length()}" label="crew"/>
-}
-```
+Start with the [runnable Shrine counter](../README.md#run-the-koma-counter).
+For keyed lists, use a stable identifier even when displayed names are identical.
+The [Shrine roster](../examples/koma-shrine/komas/roster.koma) allocates an ID on insertion and uses it for rendering, moving and deleting entries.
 
 | template | becomes |
 |---|---|

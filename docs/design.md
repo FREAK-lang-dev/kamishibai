@@ -246,10 +246,11 @@ served by the package. It connects on load, applies patches, sends events,
 and on a dropped socket shows a small "the storyteller stepped out" banner and
 reconnects, getting a fresh draw (0.3: a diff against kept state instead).
 
-**Prerender.** The first GET draws the whole scene to HTML on the normal lair,
-so the page is readable and crawlable with JS off. On socket connect the ito
-draws the scene again; since drawing is deterministic, the diff against the
-prerendered card is empty and nothing flickers.
+**Prerender.** The first GET draws the whole scene to HTML, so the page
+works for reading with JavaScript off. On the first socket connection the
+ito draws a fresh scene and sends a root replacement. This establishes
+the live node IDs when the prerendered state or browser DOM differs.
+Subsequent updates and eligible reconnects use incremental patches.
 
 **Cost.** A click on one counter in a page of 200 komas redraws one koma and
 diffs ~10 nodes. Memory per open tab = the cards + state slots, a few KB for

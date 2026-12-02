@@ -1,24 +1,49 @@
 @koma roster
 @hold words names
+@hold words ids
+@hold int next_id = 1
 @hold word draft
 @cue add {
     if draft != "" {
         names.push(draft)
+        ids.push(word_from_int(next_id))
         stir names = names
+        stir ids = ids
+        stir next_id = next_id + 1
     }
     stir draft = ""
 }
 @cue drop {
-    pilot mut kept: List<word> = []
-    for each i in 0..names.length() {
-        if names[i] != cued_key(k) { kept.push(names[i]) }
+    pilot mut kept_names: List<word> = []
+    pilot mut kept_ids: List<word> = []
+    for each i in 0..ids.length() {
+        if ids[i] != cued_key(k) {
+            kept_names.push(names[i])
+            kept_ids.push(ids[i])
+        }
     }
-    stir names = kept
+    stir names = kept_names
+    stir ids = kept_ids
 }
-<input placeholder="callsign" @bind="draft" @keydown:Enter="add">
+@cue up {
+    for each i in 0..ids.length() {
+        if i > 0 and ids[i] == cued_key(k) {
+            pilot name = names[i]
+            pilot id = ids[i]
+            names[i] = names[i - 1]
+            ids[i] = ids[i - 1]
+            names[i - 1] = name
+            ids[i - 1] = id
+            stir names = names
+            stir ids = ids
+            break
+        }
+    }
+}
+<input aria-label="Callsign" placeholder="callsign" @bind="draft" @keydown:Enter="add">
 <ul class="crew">
-@each n in names {
-  <li @key="{n}">{n} <button @click="drop">x</button></li>
+@each i in 0..ids.length() {
+  <li @key="{ids[i]}" data-entry="{ids[i]}"><span>{names[i]}</span> <button @click="drop">Remove</button> <button @click="up" ?disabled="{i == 0}">Move up</button></li>
 }
 </ul>
 @if names.length() == 0 {

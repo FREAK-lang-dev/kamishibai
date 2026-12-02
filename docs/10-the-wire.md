@@ -37,6 +37,8 @@ e<TAB>seq<TAB>node<TAB>event<TAB>value
 
 A scene's GET answers a full page: your `kamishibai_head`, the prerendered body inside `<div id="ks-root" data-ks-path="...">`, and `<script src="/_ks/kamishibai.js" defer>`. When the socket opens the server draws the scene again and sends one `h` patch for the root, then patches from there.
 
+The first live draw replaces the root even when it matches the prerendered HTML. The live handshake has no verified baseline for the state or DOM that arrived in the browser. The replacement establishes the live node IDs and repairs differences such as markup modified before initialization. Subsequent turns use incremental patches. A reconnect with a valid revision follows the replay rules below.
+
 If the socket drops, the script reconnects, backing off up to 10 seconds. When the [resume checks](14-live-features.md#reconnect) succeed, the server replays missed DOM patches before sending the new greeting acknowledgement. If the requested patches have aged out, the server sends a snapshot of the retained DOM. An expired or invalid token starts a fresh circuit.
 
 ## Why not JSON both ways?

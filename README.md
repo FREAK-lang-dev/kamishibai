@@ -8,93 +8,57 @@ what changed goes to the browser over one WebSocket, like Blazor Server.
 In a kamishibai show the storyteller slides a new picture card into the
 frame; here the server slides patches into the page.
 
-```text
-browser (kamishibai.js)  --events-->  akuma rift  -->  ito (one per tab)  -->  your stage()
-                         <-patches--               <--  diff old/new card  <--  komas draw cards
+## Run the `.koma` counter
+
+Use [FREAK 0.16.0](https://github.com/FREAK-lang-dev/Freak-lang/releases/tag/v0.16.0).
+The Shrine example includes the generated FREAK source.
+
+```sh
+freak --version
+git clone --depth 1 --branch v0.3.0 https://github.com/FREAK-lang-dev/kamishibai.git
+cd kamishibai/examples/koma-shrine
+freak hangar install
+freak run --c --O0
 ```
 
-- A click on one counter in a page sends one text patch: `["x",3,0,"Count: 6"]`.
-- Removing an item from a keyed list sends a remove and a reorder, not new HTML.
-- Pages are prerendered, so they read fine before (or without) JavaScript.
-- The browser half is one dependency-free script with no build step.
+Open [the Shrine](http://127.0.0.1:8091/) and click **+1**, then **reset**.
+The same example has a keyed roster, navigation between scenes, and a live guestbook.
+To compile without starting the server, use `freak build --c --O0`.
 
-```toml
-[dependencies]
-akuma = "^0.10.0"
-kamishibai = "^0.3.0"
-```
-
-Or write komas as `.koma` templates (see [Templates](#koma-templates)):
+This is the counter from `komas/counter.koma`.
 
 ```text
 @koma counter
-@hold int count = 0
+@gift int start = 0
+@hold int count = start
 @cue bump { stir count = count + 1 }
-<p>Count: {count}</p>
+@cue reset { stir count = start }
+<p class="count">Count: {count}</p>
 <button @click="bump">+1</button>
+<button @click="reset" ?disabled="{count == start}">reset</button>
 ```
+
+- `@hold` keeps `count` for this component in this tab. The Shrine passes `start = 3`.
+- `@cue` names an event handler. `@click="bump"` runs the handler and `stir` updates the held state.
+- `{count}` inserts the current value in the markup. The reset button is disabled whenever the value matches `start`.
+
+When you edit a template, regenerate `src/komas.fk` and start the updated app.
+
+```sh
+KS_PRESS=1 freak run --c --O0
+freak run --c --O0
+```
+
+If you already have a Shrine executable, `KS_PRESS=1 ./src/main` runs the press directly on Linux. The press reads the templates from disk, so this skips recompiling solely to regenerate the source. The next run builds the changed FREAK source. Unchanged source and flags can hit the `freak run` cache. The C backend with `--O0` is the development profile used here. The default `freak build` uses LLVM with `--O2`.
+
+For an existing Hangar project, add the library with `freak hangar add kamishibai "^0.3.0"`.
+
+See the [hand-written counter](docs/02-komas-and-the-stage.md#hand-written-counter) for the stage loop and render calls behind a template.
 
 ## Docs
 
-The full guide lives in the [Hangar wiki](https://hangar.freaklang.dev/units/kamishibai/wiki/home);
-the same pages are kept with the code in [`docs/`](docs/README.md).
-
-## A counter
-
-```fk
-use akuma::{Akuma, Offering, summon, unleash_rift, rift_awake, rift_next, ritual_next, ritual_kin, finish, reply_text}
-use kamishibai::{Koma, kamishibai_bind, scene, kamishibai_answer, act, acting}
-use kamishibai::{koma_name, el, shut, ink, cue, cued, hold_int, stir_int}
-
-task counter(k: Koma) -> void {
-    pilot mut count = hold_int(k, "count", 0)                       -- state, stored the first time
-    if cued(k, "bump") { count = stir_int(k, "count", count + 1) }  -- the event, then the redraw
-
-    el(k, "p")
-    ink(k, "Count: " + word_from_int(count))
-    shut(k)
-    el(k, "button")
-    cue(k, "click", "bump")
-    ink(k, "+1")
-    shut(k)
-}
-
--- the stage: every koma name lands here (V3.5 has no task values)
-task stage(k: Koma) -> void {
-    when koma_name(k) {
-        "counter" -> { counter(k) }
-    }
-}
-
-task switchboard(o: Offering) -> void {
-    when ritual_kin(o) {
-        "kamishibai" -> {
-            pilot ito = kamishibai_answer(o)                -- the page, the script, or the live socket
-            repeat while act(ito) { stage(acting(ito)) }    -- draws komas until the tab closes
-        }
-        _ -> { reply_text(o, 404, "not here") }             -- your own rites
-    }
-}
-
-task main() {
-    pilot app = summon()
-    pilot show = kamishibai_bind(app)      -- an akuma kenzoku: /_ks/kamishibai.js and the /_ks/ito socket
-    scene(show, "/", "counter")            -- GET / shows the counter koma
-    pilot rift = unleash_rift(app, "127.0.0.1", 8090)
-    repeat while rift_awake(rift) {
-        pilot o = rift_next(rift)
-        repeat while ritual_next(o) { switchboard(o) }
-        finish(o)
-    }
-}
-```
-
-`freak run`, open http://127.0.0.1:8090, click.
-
-kamishibai is an akuma 0.10 **kenzoku** (plugin): its rites are named
-`kamishibai:...`, so `ritual_kin(o)` routes them. The arm runs the pump
-itself because V3.5 has no task values. (`kamishibai_on`, `kamishibai_rite`
-and `perform` from 0.1 still work.)
+The [guide](docs/README.md) is maintained with the code. See also the
+[Hangar package and wiki](https://hangar.freaklang.dev/units/kamishibai).
 
 ## Words you'll meet
 
@@ -169,32 +133,8 @@ what should outlive a page in your own tables, keyed by something you hold).
 
 ## .koma templates
 
-Write komas as Razor-like templates and press them into FREAK:
-
-```text
-@-- komas/roster.koma
-@koma roster
-@hold words names
-@hold word draft
-@cue add {
-    if draft != "" {
-        names.push(draft)
-        stir names = names
-    }
-    stir draft = ""
-}
-<input placeholder="callsign" @bind="draft" @keydown:Enter="add">
-<ul>
-@each n in names {
-  <li @key="{n}">{n} <button @click="drop">x</button></li>
-}
-</ul>
-@if names.length() == 0 {
-<p>nobody on deck</p>
-} @else {
-<koma:badge count="{names.length()}" label="crew"/>
-}
-```
+Templates compile to plain FREAK. See the [template guide](docs/08-koma-templates.md)
+and the [Shrine roster](examples/koma-shrine/komas/roster.koma) for a keyed list with duplicate names.
 
 | template | becomes |
 |---|---|
@@ -323,5 +263,15 @@ freak test                    # cards, lifecycle, travel, press, actions
 freak test --c                # same on the C backend
 python3 tools/gen_client.py   # after editing tools/kamishibai.js
 cd examples/hangar-bay && freak test && freak run   # http://127.0.0.1:8090
-cd examples/koma-shrine && KS_PRESS=1 freak run && freak test && freak run   # 0.16 + hyakki, :8091
+cd examples/koma-shrine && freak test --c
+```
+
+With the Shrine running at its default address, run the browser and wire
+suites from `examples/koma-shrine` with Node.js 22 or later.
+
+```sh
+npm ci --ignore-scripts
+npx playwright install chromium
+npm run test:browser
+node tests/live_test.mjs
 ```

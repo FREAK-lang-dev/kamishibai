@@ -43,16 +43,19 @@ jobs:
       - name: Library suites
         run: |
           if [ "${{ matrix.backend }}" = c ]; then freak test --c; else freak test; fi
-      - name: Example and live WebSocket tests
+      - name: Example, WebSocket and browser tests
         if: matrix.backend == 'c'
         working-directory: examples/koma-shrine
         run: |
           freak test --c
           freak build --c
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
           FREAK_SHRINE_PORT=18091 ./src/main > "$RUNNER_TEMP/shrine.log" 2>&1 &
           shrine_pid=$!
           trap 'kill "$shrine_pid" 2>/dev/null || true' EXIT
-          if ! node --experimental-websocket tests/live_test.mjs http://127.0.0.1:18091; then
+          export SHRINE_URL=http://127.0.0.1:18091
+          if ! node --experimental-websocket tests/live_test.mjs "$SHRINE_URL" || ! npm run test:browser; then
             cat "$RUNNER_TEMP/shrine.log"
             exit 1
           fi

@@ -3,7 +3,7 @@ use std::test::{test_assert, test_assert_int, test_assert_word}
 use akuma::{Offering, summon, akuma_quiet, akuma_kenzoku, ritual_kin, ritual_next, finish, offering_fake, offering_release, reply_status_of, reply_body_of, reply_header_of, reply_text}
 use self::kami::{Koma, koma_name, el, shut, ink, cue, cued, scene_param, scene_path, travel, travel_link}
 use self::kami::{Ito, Kamishibai}
-use self::butai::{kamishibai_bind, kamishibai_answer, scene, act, acting, ito_fake, fake_cue, ito_html, ito_frame, ito_komas}
+use self::butai::{kamishibai_version, kamishibai_bind, kamishibai_answer, scene, act, acting, ito_fake, fake_cue, ito_html, ito_frame, ito_komas}
 
 pilot mut curtains = 0
 
@@ -71,7 +71,7 @@ task main() {
     scene(show, "/", "home")
     scene(show, "/pilots/:id", "pilot")
     scene(show, "/docs/*rest", "docs")
-    test_assert("bound as kenzoku", akuma_kenzoku(app).contains("kamishibai 0.2.0"))
+    test_assert("bound as kenzoku", akuma_kenzoku(app).contains("kamishibai " + kamishibai_version()))
 
     -- captures in a prerender, through the kenzoku arm
     pilot o = offering_fake(app, "GET", "/pilots/9", "")

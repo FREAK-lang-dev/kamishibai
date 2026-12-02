@@ -60,3 +60,60 @@ repeat while act(ito) { stage(acting(ito)) }    -- draw whatever needs drawing
 | `debut(k)` | `true` on its first draw |
 | `cued(k, "curtain")` | `true` on its last run, when its parent stopped drawing it |
 | `scene_path(k)`, `scene_query(k, name)` | the page URL the scene was opened at |
+
+## Hand-written counter
+
+```fk
+use akuma::{Akuma, Offering, summon, unleash_rift, rift_awake, rift_next, ritual_next, ritual_kin, finish, reply_text}
+use kamishibai::{Koma, kamishibai_bind, scene, kamishibai_answer, act, acting}
+use kamishibai::{koma_name, el, shut, ink, cue, cued, hold_int, stir_int}
+
+task counter(k: Koma) -> void {
+    pilot mut count = hold_int(k, "count", 0)                       -- state, stored the first time
+    if cued(k, "bump") { count = stir_int(k, "count", count + 1) }  -- the event, then the redraw
+
+    el(k, "p")
+    ink(k, "Count: " + word_from_int(count))
+    shut(k)
+    el(k, "button")
+    cue(k, "click", "bump")
+    ink(k, "+1")
+    shut(k)
+}
+
+-- the stage: every koma name lands here (V3.5 has no task values)
+task stage(k: Koma) -> void {
+    when koma_name(k) {
+        "counter" -> { counter(k) }
+    }
+}
+
+task switchboard(o: Offering) -> void {
+    when ritual_kin(o) {
+        "kamishibai" -> {
+            pilot ito = kamishibai_answer(o)                -- the page, the script, or the live socket
+            repeat while act(ito) { stage(acting(ito)) }    -- draws komas until the tab closes
+        }
+        _ -> { reply_text(o, 404, "not here") }             -- your own rites
+    }
+}
+
+task main() {
+    pilot app = summon()
+    pilot show = kamishibai_bind(app)      -- an akuma kenzoku: /_ks/kamishibai.js and the /_ks/ito socket
+    scene(show, "/", "counter")            -- GET / shows the counter koma
+    pilot rift = unleash_rift(app, "127.0.0.1", 8090)
+    repeat while rift_awake(rift) {
+        pilot o = rift_next(rift)
+        repeat while ritual_next(o) { switchboard(o) }
+        finish(o)
+    }
+}
+```
+
+This shows the Akuma switchboard, stage loop and card builder calls that sit behind a template. A click changes the counter state and sends a text patch.
+
+kamishibai is an akuma 0.10 **kenzoku** (plugin): its rites are named
+`kamishibai:...`, so `ritual_kin(o)` routes them. The arm runs the pump
+itself because V3.5 has no task values. (`kamishibai_on`, `kamishibai_rite`
+and `perform` from 0.1 still work.)

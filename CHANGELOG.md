@@ -9,6 +9,7 @@
 - Reconnect to the same scene within 30 seconds to keep state and replay missed DOM patches. The handshake keeps the resume token out of URLs and checks the request identity.
 - Bound per-circuit state, node and koma IDs, event size, queued cues, and reconnect history.
 - The guestbook in `examples/koma-shrine` demonstrates forms, browser calls, timers, broadcast, and reconnect. Kamishibai now requires FREAK 0.16 and uses Hyakki for multi-tab serving.
+- The Shrine roster uses stable IDs so pilots with the same callsign can be reordered and removed independently. The `.koma` quickstart leads with the Shrine, and Chromium tests cover its DOM behavior alongside the wire tests.
 
 ## 0.2.0 "utsushi" (写し, the copy)
 
