@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 "en" (縁, the bond)
+
+- Read submit cues with Akuma's form extractors and validation complaints, including repeated text fields and the submit button's value.
+- Run named server-side errands and use `kotodama` to call browser handlers registered by the app. Browser calls run after the turn's DOM patches.
+- Wake a koma from a worker with `encore` or schedule a named cue with `encore_after`.
+- Subscribe komas to topics and broadcast to connected tabs in the same show.
+- Reconnect to the same scene within 30 seconds to keep state and replay missed DOM patches. The handshake keeps the resume token out of URLs and checks the request identity.
+- Bound per-circuit state, node and koma IDs, event size, queued cues, and reconnect history.
+- The guestbook in `examples/koma-shrine` demonstrates forms, browser calls, timers, broadcast, and reconnect. Kamishibai now requires FREAK 0.16 and uses Hyakki for multi-tab serving.
+- The Shrine roster uses stable IDs so pilots with the same callsign can be reordered and removed independently. The `.koma` quickstart leads with the Shrine, and Chromium tests cover its DOM behavior alongside the wire tests.
+
 ## 0.2.0 "utsushi" (写し, the copy)
 
 Templates, pages and plugins. Needs akuma 0.10.

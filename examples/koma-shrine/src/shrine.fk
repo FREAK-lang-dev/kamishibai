@@ -3,6 +3,7 @@
 use akuma::{Akuma, Offering, summon, seal, rite_get, ritual_kin, reply_text}
 use kamishibai::{Koma, koma_name, kamishibai_bind, kamishibai_answer, kamishibai_title, kamishibai_head, scene, act, acting}
 use self::komas::{press_stage}
+use self::live_demo::{live_demo}
 
 task build_app() -> Akuma {
     pilot app = summon()
@@ -10,14 +11,17 @@ task build_app() -> Akuma {
     pilot show = kamishibai_bind(app)
     kamishibai_title(show, "Koma shrine")
     kamishibai_head(show, "<style>body\{font:16px system-ui,sans-serif;max-width:36rem;margin:2rem auto\}nav a\{margin-right:1rem\}</style>")
+    kamishibai_head(show, "<script>document.addEventListener('DOMContentLoaded', function () \{ window.kamishibai.register('signed', function (value, root) \{ root.dataset.lastSigner = value; \}); \});</script>")
     scene(show, "/", "home")
     scene(show, "/pilots/:id", "pilot")
+    scene(show, "/live", "live_demo")
     rite_get(app, "/ping", "ping")
     give back app
 }
 
 task stage(k: Koma) -> void {
-    if not press_stage(k) { say "no koma called " + koma_name(k) }
+    if koma_name(k) == "live_demo" { live_demo(k) }
+    else if not press_stage(k) { say "no koma called " + koma_name(k) }
 }
 
 task switchboard(o: Offering) -> void {

@@ -43,6 +43,10 @@ task home_koma(k: Koma) -> void {
     travel_link(k, "/pilots/2")
     ink(k, "pilot 2")
     shut(k)
+    el(k, "a")
+    travel_link(k, "/live")
+    ink(k, "guestbook")
+    shut(k)
     shut(k)
     el(k, "h1")
     ink(k, "Koma shrine")
@@ -90,38 +94,77 @@ task pilot_koma(k: Koma) -> void {
 
 task roster_koma(k: Koma) -> void {
     pilot mut names = hold_words(k, "names")
+    pilot mut ids = hold_words(k, "ids")
+    pilot mut next_id = hold_int(k, "next_id", 1)
     pilot mut draft = hold_word(k, "draft", "")
     if cued(k, "add") {
         if draft != "" {
             names.push(draft)
+            ids.push(word_from_int(next_id))
             stir_words(k, "names", names)
             names = hold_words(k, "names")
+            stir_words(k, "ids", ids)
+            ids = hold_words(k, "ids")
+            next_id = stir_int(k, "next_id", next_id + 1)
         }
         draft = stir_word(k, "draft", "")
     }
     if cued(k, "drop") {
-        pilot mut kept: List<word> = []
-        for each i in 0..names.length() {
-            if names[i] != cued_key(k) { kept.push(names[i]) }
+        pilot mut kept_names: List<word> = []
+        pilot mut kept_ids: List<word> = []
+        for each i in 0..ids.length() {
+            if ids[i] != cued_key(k) {
+                kept_names.push(names[i])
+                kept_ids.push(ids[i])
+            }
         }
-        stir_words(k, "names", kept)
+        stir_words(k, "names", kept_names)
         names = hold_words(k, "names")
+        stir_words(k, "ids", kept_ids)
+        ids = hold_words(k, "ids")
+    }
+    if cued(k, "up") {
+        for each i in 0..ids.length() {
+            if i > 0 and ids[i] == cued_key(k) {
+                pilot name = names[i]
+                pilot id = ids[i]
+                names[i] = names[i - 1]
+                ids[i] = ids[i - 1]
+                names[i - 1] = name
+                ids[i - 1] = id
+                stir_words(k, "names", names)
+                names = hold_words(k, "names")
+                stir_words(k, "ids", ids)
+                ids = hold_words(k, "ids")
+                break
+            }
+        }
     }
     el(k, "input")
+    attr(k, "aria-label", "Callsign")
     attr(k, "placeholder", "callsign")
     bind(k, "draft")
     cue_key(k, "Enter", "add")
     shut(k)
     el(k, "ul")
     attr(k, "class", "crew")
-    for each n in names {
+    for each i in 0..ids.length() {
         el(k, "li")
-        key(k, n)
-        ink(k, n)
+        key(k, ids[i])
+        attr(k, "data-entry", ids[i])
+        el(k, "span")
+        ink(k, names[i])
+        shut(k)
         ink(k, " ")
         el(k, "button")
         cue(k, "click", "drop")
-        ink(k, "x")
+        ink(k, "Remove")
+        shut(k)
+        ink(k, " ")
+        el(k, "button")
+        cue(k, "click", "up")
+        if i == 0 { attr(k, "disabled", "") }
+        ink(k, "Move up")
         shut(k)
         shut(k)
     }

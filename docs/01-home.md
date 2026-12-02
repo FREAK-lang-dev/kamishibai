@@ -19,75 +19,18 @@ In a kamishibai show the storyteller slides picture cards into a little wooden f
 | **bind** | two-way binding on an input | `@bind` |
 | **curtain** | the last run of a koma leaving the page | `Dispose` |
 
-- Pure FREAK (V3.5, FREAK 0.15 and 0.16) plus one ~6 KB browser script, tested on the LLVM and C backends.
+- Pure FREAK (FREAK 0.16) plus one dependency-free browser script, tested on the LLVM and C backends.
 - Write komas in FREAK or as Razor-like `.koma` templates; pages with `:id` captures and in-place `travel`; many live tabs on 0.16 + hyakki.
 - A click on one counter sends one text patch. Removing an item from a keyed list sends a remove and a reorder, not new HTML.
 - Pages are prerendered: they read fine before the script loads.
 - Every koma can be tested without a browser.
 
-## Install
+## Quickstart
 
-```sh
-freak hangar add kamishibai ^0.2.0
-```
-
-```toml
-[dependencies]
-akuma = "^0.10.0"
-kamishibai = "^0.2.0"
-```
-
-## Quick start
-
-A whole app: one page with a counter.
-
-```fk
-use akuma::{summon, unleash_rift, rift_awake, rift_next, ritual_next, ritual_kin, finish, reply_text, Offering}
-use kamishibai::{Koma, kamishibai_bind, scene, kamishibai_answer, act, acting}
-use kamishibai::{koma_name, el, shut, ink, cue, cued, hold_int, stir_int}
-
-task counter(k: Koma) -> void {
-    pilot mut count = hold_int(k, "count", 0)
-    if cued(k, "bump") { count = stir_int(k, "count", count + 1) }
-    el(k, "p")
-    ink(k, "Count: " + word_from_int(count))
-    shut(k)
-    el(k, "button")
-    cue(k, "click", "bump")
-    ink(k, "+1")
-    shut(k)
-}
-
-task stage(k: Koma) -> void {
-    when koma_name(k) {
-        "counter" -> { counter(k) }
-    }
-}
-
-task switchboard(o: Offering) -> void {
-    when ritual_kin(o) {
-        "kamishibai" -> {
-            pilot ito = kamishibai_answer(o)
-            repeat while act(ito) { stage(acting(ito)) }
-        }
-        _ -> { reply_text(o, 404, "not here") }
-    }
-}
-
-task main() {
-    pilot app = summon()
-    pilot show = kamishibai_bind(app)
-    scene(show, "/", "counter")
-    pilot rift = unleash_rift(app, "127.0.0.1", 8090)
-    repeat while rift_awake(rift) {
-        pilot o = rift_next(rift)
-        repeat while ritual_next(o) { switchboard(o) }
-        finish(o)
-    }
-}
-```
-
-`freak run`, open http://127.0.0.1:8090 and click. Each click travels up the socket, the server redraws the counter, compares the new card with the old one, and sends back `["x",3,0,"Count: 1"]`: set the text of node 3's first child.
+Run the [`.koma` Shrine counter](../README.md#run-the-koma-counter) with FREAK 0.16.0.
+The quickstart covers installation, editing a template, and restarting the app.
+The [hand-written counter](02-komas-and-the-stage.md#hand-written-counter)
+shows the render loop and Akuma integration in detail.
 
 ## Where to next
 

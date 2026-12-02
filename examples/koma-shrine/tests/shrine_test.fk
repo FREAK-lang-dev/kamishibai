@@ -15,6 +15,13 @@ task pump(ito: Ito) -> void {
     repeat while act(ito) { stage(acting(ito)) }
 }
 
+task add_pilot(ito: Ito, name: word) -> void {
+    fake_input(ito, "draft", name)
+    pump(ito)
+    fake_cue(ito, "add", "Enter")
+    pump(ito)
+}
+
 task main() {
     -- src/komas.fk is what komas/*.koma press into
     pilot fresh = "press-check.txt"
@@ -43,19 +50,20 @@ task main() {
     pump(ito)
     test_assert("bumped", ito_html(ito).contains("Count: 4"))
     test_assert("one text patch", ito_frame(ito).contains("\"Count: 4\""))
-    fake_input(ito, "draft", "Valkyrie")
+    add_pilot(ito, "Kestrel")
+    add_pilot(ito, "Valkyrie")
+    add_pilot(ito, "Kestrel")
+    test_assert("three on deck with duplicate names", ito_html(ito).contains("3 on deck"))
+    test_assert("move the second Kestrel by id", fake_cue_at(ito, "up", "3", ""))
     pump(ito)
-    fake_cue(ito, "add", "Enter")
+    pilot reorder = ito_frame(ito)
+    test_assert("reorder existing nodes", reorder.contains("[\"k\",") and not reorder.contains("[\"h\","))
+    test_assert("individual delete by id", fake_cue_at(ito, "drop", "1", ""))
     pump(ito)
-    fake_input(ito, "draft", "Kestrel")
-    pump(ito)
-    fake_cue(ito, "add", "Enter")
-    pump(ito)
-    test_assert("two on deck", ito_html(ito).contains("2 on deck"))
-    fake_cue_at(ito, "drop", "Valkyrie", "")
-    pump(ito)
-    test_assert("dropped", not ito_html(ito).contains("Valkyrie x"))
-    test_assert("one on deck", ito_html(ito).contains("1 on deck"))
+    pilot roster = ito_html(ito)
+    test_assert("the other Kestrel survives", roster.contains("data-entry=\"3\"><span") and roster.contains(">Kestrel</span>"))
+    test_assert("Valkyrie survives", roster.contains(">Valkyrie</span>"))
+    test_assert("only the chosen entry was removed", roster.contains("2 on deck") and not roster.contains("data-entry=\"1\""))
 
     fake_cue(ito, "__travel:/pilots/1", "")
     pump(ito)

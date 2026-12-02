@@ -15,5 +15,5 @@ The same pages as the [Hangar wiki](https://hangar.freaklang.dev/units/kamishiba
 - [Blazor phrasebook](11-blazor-phrasebook.md)
 - [Limits and roadmap](12-limits-and-roadmap.md)
 - [API reference](13-api-reference.md)
-
-Design notes and the 0.3 plan: [design.md](design.md)
+- [Forms and live cues](14-live-features.md)
+- [Design notes](design.md)

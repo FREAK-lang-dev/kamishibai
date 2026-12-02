@@ -1,0 +1,10 @@
+{
+  "name": "koma-shrine-browser-tests",
+  "private": true,
+  "scripts": {
+    "test:browser": "playwright test tests/browser.spec.mjs --workers=1"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.1"
+  }
+}

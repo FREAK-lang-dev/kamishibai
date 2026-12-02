@@ -53,9 +53,9 @@ For anything public, put a TLS proxy in front (nginx: `proxy_buffering off;` plu
 
 ## One tab or many
 
-**On FREAK 0.15 a rift serves one connection at a time**, so a kamishibai app has one live tab at a time. That's fine for a dev dashboard, an admin tool on your own machine or a demo. The script closes its socket when you leave a page, so links between scenes work; a second tab waits until the first one closes.
+The plain `rift_next` loop serves one connection at a time. The script closes its socket when you leave a page so the next connection can open.
 
-**With FREAK 0.16 and [hyakki](https://hangar.freaklang.dev/units/hyakki/wiki/home)**, accept on the rift in one oni and serve each connection in its own. `act` waits through akuma's `heed`, which parks the oni instead of blocking, so every tab is live at once (checked with four tabs clicking, typing and travelling side by side):
+With FREAK 0.16 and [Hyakki](https://hangar.freaklang.dev/units/hyakki/wiki/home), accept connections in one oni and serve each connection in its own. Browser messages and scheduled cues can both wake the stage pump. Use this loop for multiple tabs, broadcast and delayed `encore` cues.
 
 ```fk
 use hyakki::{parade, detach}
@@ -80,4 +80,4 @@ task main() {
 }
 ```
 
-The package's `examples/koma-shrine` runs this way.
+The package's `examples/koma-shrine` runs this way. For a TLS proxy, preserve the original `Host` header so the WebSocket request can be checked against the browser's origin.

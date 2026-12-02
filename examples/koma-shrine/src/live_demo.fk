@@ -1,0 +1,58 @@
+use akuma::{form_must, complain, reject_complaints, complaint_message, offering_release}
+use kamishibai::{Koma, el, shut, attr, el_ink, ink, stage_title, travel_link}
+use kamishibai::{cue, cued, cued_value, hold_word, stir_word, cued_form, errand, kotodama, encore_after, listen, broadcast}
+
+task live_demo(k: Koma) -> void {
+    stage_title(k, "Shrine guestbook")
+    listen(k, "guestbook")
+    pilot mut status = hold_word(k, "status", "No signature in this tab")
+    pilot mut notice = hold_word(k, "notice", "Waiting for a signature")
+    pilot mut reminder = hold_word(k, "reminder", "No reminder")
+
+    if cued(k, "sign") {
+        pilot form = cued_form(k)
+        pilot signer = form_must(form, "name").trim()
+        if signer.length() == 0 or signer.length() > 40 { complain(form, "name", "Enter a name of 1 to 40 characters.") }
+        if reject_complaints(form) {
+            status = stir_word(k, "status", complaint_message(form, 0))
+        } else {
+            errand(k, "sign", signer)
+        }
+        offering_release(form)
+    }
+    if cued(k, "errand:sign") {
+        pilot signer = cued_value(k)
+        status = stir_word(k, "status", "Signed as " + signer)
+        broadcast(k, "guestbook", signer + " signed the guestbook")
+        kotodama(k, "signed", signer)
+    }
+    if cued(k, "broadcast:guestbook") { notice = stir_word(k, "notice", cued_value(k)) }
+    if cued(k, "remind") { encore_after(k, "reminder", 250, "Reminder from the server") }
+    if cued(k, "encore:reminder") { reminder = stir_word(k, "reminder", cued_value(k)) }
+
+    el(k, "a")
+    travel_link(k, "/")
+    ink(k, "Shrine home")
+    shut(k)
+    el_ink(k, "h1", "Shrine guestbook")
+    el(k, "form")
+    attr(k, "method", "post")
+    cue(k, "submit", "sign")
+    el(k, "label")
+    attr(k, "for", "guest-name")
+    ink(k, "Name")
+    shut(k)
+    el(k, "input")
+    attr(k, "id", "guest-name")
+    attr(k, "name", "name")
+    shut(k)
+    el_ink(k, "button", "Sign")
+    shut(k)
+    el_ink(k, "p", status)
+    el_ink(k, "p", notice)
+    el(k, "button")
+    cue(k, "click", "remind")
+    ink(k, "Send a reminder")
+    shut(k)
+    el_ink(k, "p", reminder)
+}

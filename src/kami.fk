@@ -15,6 +15,22 @@ shape Kamishibai {
     head: word
 }
 
+shape Live {
+    slot: int
+    pump: int
+    reader: int
+    waiting: bool
+    closed: bool
+    received: bool
+    processed: bool
+    message: word
+    token: word
+    identity: word
+    expires: int
+    timers: int
+    replay: int
+}
+
 -- One thread of fate per open browser tab (or per prerender, or per fake).
 shape Ito {
     show: Kamishibai
@@ -51,6 +67,11 @@ shape Ito {
     cue_value: word
     cue_key: word
     cue_op: int
+    cue_event: word
+    signals: int
+    signal_pos: int
+    effects: int
+    k_topics: int
     next_node: int
     owner: int
     patches: int
@@ -65,6 +86,10 @@ shape Ito {
     travel_to: word
     travel_push: bool
     travel_phase: int
+    live: Live
+    frame_count: int
+    slot_bytes: int
+    slot_count: int
 }
 
 -- A panel of the story: the koma being drawn right now.
@@ -89,7 +114,8 @@ task ks_seti(h: int, i: int, v: int) -> void { array_set(h, i, word_from_int(v))
 task ks_new_ito(show: Kamishibai, o: Offering, mode: int) -> Ito {
     pilot owner = array_new()
     array_push(owner, "-1")
-    give back Ito { show: show, o: o, mode: mode, path: "/", query: "", root: -1, k_name: array_new(), k_key: array_new(), k_parent: array_new(), k_depth: array_new(), k_alive: array_new(), k_queued: array_new(), k_card: array_new(), k_next: array_new(), k_slots: array_new(), k_gifts: array_new(), k_kids: array_new(), k_seen: array_new(), k_wrap: array_new(), k_debut: array_new(), k_drawn: array_new(), queue: array_new(), qpos: 0, drawn: array_new(), current: -1, stack: array_new(), gen: 0, autokeys: array_new(), panel_child: -1, cue_koma: -1, cue_name: "", cue_value: "", cue_key: "", cue_op: -1, next_node: 1, owner: owner, patches: array_new(), seq: 0, last_frame: "", frames: array_new(), root_html: "", title: show.title, error: "", released: false, params: array_new(), travel_to: "", travel_push: true, travel_phase: 0 }
+    pilot live = Live { slot: -1, pump: 0, reader: 0, waiting: false, closed: false, received: false, processed: false, message: "", token: "", identity: "", expires: 0, timers: 0, replay: array_new() }
+    give back Ito { show: show, o: o, mode: mode, path: "/", query: "", root: -1, k_name: array_new(), k_key: array_new(), k_parent: array_new(), k_depth: array_new(), k_alive: array_new(), k_queued: array_new(), k_card: array_new(), k_next: array_new(), k_slots: array_new(), k_gifts: array_new(), k_kids: array_new(), k_seen: array_new(), k_wrap: array_new(), k_debut: array_new(), k_drawn: array_new(), queue: array_new(), qpos: 0, drawn: array_new(), current: -1, stack: array_new(), gen: 0, autokeys: array_new(), panel_child: -1, cue_koma: -1, cue_name: "", cue_value: "", cue_key: "", cue_op: -1, cue_event: "", signals: array_new(), signal_pos: 0, effects: array_new(), k_topics: array_new(), next_node: 1, owner: owner, patches: array_new(), seq: 0, last_frame: "", frames: array_new(), root_html: "", title: show.title, error: "", released: false, params: array_new(), travel_to: "", travel_push: true, travel_phase: 0, live: live, frame_count: 0, slot_bytes: 0, slot_count: 0 }
 }
 
 task ks_new_koma(ito: Ito, name: word, keyw: word, parent: int) -> int {
@@ -111,6 +137,7 @@ task ks_new_koma(ito: Ito, name: word, keyw: word, parent: int) -> int {
     array_push(ito.k_wrap, "-1")
     array_push(ito.k_debut, "1")
     array_push(ito.k_drawn, "0")
+    array_push(ito.k_topics, word_from_int(array_new()))
     give back id
 }
 
@@ -134,8 +161,12 @@ task ks_drop_koma(ito: Ito, id: int) -> void {
         i += 2
     }
     array_release(kids)
-    array_release(ks_geti(ito.k_slots, id))
+    pilot slots = ks_geti(ito.k_slots, id)
+    for each i in 0..array_len(slots) { ito.slot_bytes -= array_get(slots, i).length() }
+    ito.slot_count -= array_len(slots) / 2
+    array_release(slots)
     array_release(ks_geti(ito.k_gifts, id))
+    array_release(ks_geti(ito.k_topics, id))
     pilot card = ks_geti(ito.k_card, id)
     if card >= 0 { array_release(card) }
     pilot nxt = ks_geti(ito.k_next, id)
@@ -180,6 +211,10 @@ task ks_release_ito(ito: Ito) -> void {
     array_release(ito.patches)
     array_release(ito.frames)
     array_release(ito.params)
+    array_release(ito.signals)
+    array_release(ito.effects)
+    array_release(ito.k_topics)
+    array_release(ito.live.replay)
 }
 
 -- ---------------------------------------------------------------- cards
@@ -428,23 +463,40 @@ task ks_hold(k: Koma, name: word, init: word) -> word {
     pilot h = ks_slots_of(k)
     pilot at = ks_slot_find(h, name)
     if at >= 0 { give back array_get(h, at) }
-    array_push(h, name)
-    array_push(h, init)
+    ks_store_slot_at(k.ito, h, at, name, init)
     give back init
 }
 
-task ks_stir(k: Koma, name: word, value: word) -> void {
-    pilot h = ks_slots_of(k)
-    pilot at = ks_slot_find(h, name)
+task ks_store_slot(ito: Ito, h: int, name: word, value: word) -> bool {
+    give back ks_store_slot_at(ito, h, ks_slot_find(h, name), name, value)
+}
+
+task ks_store_slot_at(ito: Ito, h: int, at: int, name: word, value: word) -> bool {
+    pilot mut bytes = ito.slot_bytes + value.length()
     if at >= 0 {
-        if array_get(h, at) == value { give back }
-        array_set(h, at, value)
+        pilot old = array_get(h, at)
+        if old == value { give back false }
+        bytes -= old.length()
     } else {
+        bytes += name.length()
+    }
+    if ito.mode == ks_mode_live() and (bytes > 262144 or (at < 0 and ito.slot_count >= 4096)) {
+        ito.error = "state capacity exceeded"
+        give back false
+    }
+    if at >= 0 { array_set(h, at, value) }
+    else {
         array_push(h, name)
         array_push(h, value)
+        ito.slot_count += 1
     }
+    ito.slot_bytes = bytes
+    give back true
+}
+
+task ks_stir(k: Koma, name: word, value: word) -> void {
     -- a koma stirring itself mid-draw keeps drawing with the new value
-    if k.ito.current != k.id { ks_enqueue(k.ito, k.id) }
+    if ks_store_slot(k.ito, ks_slots_of(k), name, value) and k.ito.current != k.id { ks_enqueue(k.ito, k.id) }
 }
 
 -- State: hold_* gives back the current value (storing `init` the first
@@ -751,19 +803,30 @@ task ks_html(text: word) -> word {
 }
 
 task ks_json_word(text: word) -> word {
-    pilot n = text.length()
-    pilot out = word_builder::with_capacity(n + 8)
-    word_builder::append(out, "\"")
-    for each i in 0..n {
-        pilot ch = text.char_at(i)
-        if ch == "\"" { word_builder::append(out, "\\\"") }
-        else if ch == "\\" { word_builder::append(out, "\\\\") }
-        else if ch == "\n" { word_builder::append(out, "\\n") }
-        else if ch == "\r" { word_builder::append(out, "\\r") }
-        else if ch == "\t" { word_builder::append(out, "\\t") }
-        else if ch == "<" { word_builder::append(out, "\\u003c") }
-        else { word_builder::append(out, ch) }
+    pilot mut bytes = ByteBuffer::new()
+    pilot mut out = ByteBuffer::new()
+    bytes.write_word(text)
+    bytes.seek(0)
+    out.write_byte(34)
+    pilot hex = "0123456789abcdef"
+    for each i in 0..bytes.length() {
+        pilot b = bytes.read_byte()
+        when b {
+            34 -> { out.write_word("\\\"") }
+            92 -> { out.write_word("\\\\") }
+            10 -> { out.write_word("\\n") }
+            13 -> { out.write_word("\\r") }
+            9 -> { out.write_word("\\t") }
+            60 -> { out.write_word("\\u003c") }
+            _ -> {
+                if b < 32 { out.write_word("\\u00" + hex.char_at(b / 16) + hex.char_at(b % 16)) }
+                else { out.write_byte(b) }
+            }
+        }
     }
-    word_builder::append(out, "\"")
-    give back word_builder::finish(out)
+    out.write_byte(34)
+    pilot json = out.to_word()
+    bytes.release()
+    out.release()
+    give back json
 }
