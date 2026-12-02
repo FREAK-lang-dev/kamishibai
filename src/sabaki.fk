@@ -346,7 +346,9 @@ task ks_commit_turn(ito: Ito) -> word {
 
 task ks_frame(ito: Ito, count: int, replay: bool) -> word {
     pilot out = word_builder::with_capacity(256)
-    word_builder::append(out, "\{\"n\":" + word_from_int(ito.seq) + ",\"v\":" + word_from_int(ito.frame_count + 1) + ",\"p\":[")
+    word_builder::append(out, "\{\"n\":" + word_from_int(ito.seq))
+    if ito.live.token != "" { word_builder::append(out, ",\"v\":" + word_from_int(ito.frame_count + 1)) }
+    word_builder::append(out, ",\"p\":[")
     pilot mut comma = ""
     for each i in 0..count {
         pilot patch = array_get(ito.patches, i)

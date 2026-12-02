@@ -31,7 +31,7 @@ e<TAB>seq<TAB>node<TAB>event<TAB>value
 | `["s", token]` | the server accepted the greeting and returned the token for a later reconnect |
 | `["j", handler, value]` | call the browser's registered handler after the DOM patches |
 
-`n` is the last event the server had applied. If you've typed since, the script preserves the value of your focused field. The revision `v` tracks the patch stream across reconnects.
+`n` is the last event the server had applied. If you've typed since, the script preserves the value of your focused field. The revision `v` tracks the patch stream across reconnects and is omitted for clients using the 0.2 handshake.
 
 ## The page
 
