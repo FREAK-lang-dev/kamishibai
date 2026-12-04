@@ -1,0 +1,16 @@
+[project]
+name = "sortie-board"
+version = "0.1.0"
+kind = "app"
+entry = "src/main.fk"
+
+[modules]
+komas = "src/komas.fk"
+bay = "src/bay.fk"
+
+[tests]
+board = "tests/board_test.fk"
+
+[dependencies]
+akuma = "^0.10.0"
+kamishibai = { path = "../.." }

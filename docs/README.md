@@ -9,7 +9,7 @@ The same pages as the [Hangar wiki](https://hangar.freaklang.dev/units/kamishiba
 - [Panels and gifts](05-panels-and-gifts.md)
 - [Serving it](06-serving-it.md)
 - [Pages and travel](07-pages-and-travel.md)
-- [.koma templates](08-koma-templates.md)
+- [.koma templates](08-koma-templates.md): the template format, with a whole worked example
 - [Testing without a browser](09-testing-without-a-browser.md)
 - [The wire](10-the-wire.md)
 - [Blazor phrasebook](11-blazor-phrasebook.md)
