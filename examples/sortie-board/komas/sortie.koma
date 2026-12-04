@@ -1,0 +1,34 @@
+@-- One sortie card. The board hands it gifts; tank and launched are its own.
+@koma sortie
+@gift word callsign = "?"
+@gift int fuel = 50
+@gift bool gauges = true
+@hold int tank = fuel
+@hold bool launched
+
+@cue refuel {
+    pilot mut topped = tank + 25
+    if topped > 100 { topped = 100 }
+    stir tank = topped
+}
+@cue launch {
+    stir tank = tank - 40
+    stir launched = true
+}
+@cue curtain {
+    say "sortie " + callsign + " scrubbed"
+    give back
+}
+
+<article class="sortie">
+  <h2><a @travel="/sorties/{koma_key(k)}">{callsign}</a></h2>
+  @if gauges {
+  <p><meter min="0" max="100" value="{tank}"></meter> {tank}%</p>
+  }
+  @if launched {
+  <p class="airborne">Airborne.</p>
+  } @else {
+  <button @click="refuel" ?disabled="{tank >= 100}">Refuel</button>
+  <button @click="launch" ?disabled="{tank < 40}">Launch</button>
+  }
+</article>

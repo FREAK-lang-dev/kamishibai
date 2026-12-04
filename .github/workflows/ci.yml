@@ -43,6 +43,10 @@ jobs:
       - name: Library suites
         run: |
           if [ "${{ matrix.backend }}" = c ]; then freak test --c; else freak test; fi
+      - name: Sortie board example (.koma templates page)
+        working-directory: examples/sortie-board
+        run: |
+          if [ "${{ matrix.backend }}" = c ]; then freak test --c; else freak test; fi
       - name: Example, WebSocket and browser tests
         if: matrix.backend == 'c'
         working-directory: examples/koma-shrine

@@ -1,0 +1,29 @@
+-- The app: kamishibai bound to akuma, two scenes, and one stage.
+use akuma::{Akuma, Offering, summon, ritual_kin, reply_text}
+use kamishibai::{Koma, koma_name, kamishibai_bind, kamishibai_answer, kamishibai_title, kamishibai_head, scene, act, acting}
+use self::komas::{press_stage}
+
+task build_app() -> Akuma {
+    pilot app = summon()
+    pilot show = kamishibai_bind(app)
+    kamishibai_title(show, "Sortie board")
+    kamishibai_head(show, "<style>body\{font:16px system-ui,sans-serif;max-width:34rem;margin:2rem auto\}.sorties li\{list-style:none;margin:.5rem 0\}.note\{color:#b00\}</style>")
+    scene(show, "/", "board")
+    scene(show, "/sorties/:id", "briefing")
+    give back app
+}
+
+-- press_stage draws every pressed koma; add hand-written ones in front of it.
+task stage(k: Koma) -> void {
+    if not press_stage(k) { say "no koma called " + koma_name(k) }
+}
+
+task switchboard(o: Offering) -> void {
+    when ritual_kin(o) {
+        "kamishibai" -> {
+            pilot ito = kamishibai_answer(o)
+            repeat while act(ito) { stage(acting(ito)) }
+        }
+        _ -> { reply_text(o, 404, "nothing here") }
+    }
+}

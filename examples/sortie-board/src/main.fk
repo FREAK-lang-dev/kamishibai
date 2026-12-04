@@ -1,0 +1,23 @@
+use akuma::{unleash_rift, rift_awake, rift_error, rift_next, ritual_next, finish}
+use kamishibai::{press_dir}
+use self::bay::{build_app, switchboard}
+
+-- KS_PRESS=1 freak run    press komas/*.koma into src/komas.fk, then stop
+-- freak run               serve on http://127.0.0.1:8092 (one tab at a time)
+task main() {
+    if process::env("KS_PRESS") == "1" {
+        if press_dir("komas", "src/komas.fk") < 0 { process::exit(1) }
+        give back
+    }
+    pilot rift = unleash_rift(build_app(), "127.0.0.1", 8092)
+    if rift_error(rift) != "" {
+        say rift_error(rift)
+        process::exit(1)
+    }
+    say "sortie board on http://127.0.0.1:8092"
+    repeat while rift_awake(rift) {
+        pilot o = rift_next(rift)
+        repeat while ritual_next(o) { switchboard(o) }
+        finish(o)
+    }
+}

@@ -1,0 +1,79 @@
+@-- The front page: enlist sorties with a form, filter them, scrub them.
+@-- Each sortie card is its own koma (komas/sortie.koma) with its own state.
+@use akuma::{form_must, form_int, offering_release}
+@use kamishibai::{cued_form}
+
+@koma board
+@title "Sortie board"
+@hold words names
+@hold words fuels
+@hold words ids
+@hold int next_id = 1
+@hold word draft
+@hold word search
+@hold bool gauges = true
+@hold word note
+
+@cue enlist {
+    pilot sheet = cued_form(k)
+    pilot callsign = form_must(sheet, "callsign").trim()
+    pilot fuel = form_int(sheet, "fuel", 50)
+    offering_release(sheet)
+    if callsign == "" {
+        stir note = "A sortie needs a callsign."
+    } else {
+        names.push(callsign)
+        fuels.push(word_from_int(fuel))
+        ids.push(word_from_int(next_id))
+        stir names = names
+        stir fuels = fuels
+        stir ids = ids
+        stir next_id = next_id + 1
+        stir draft = ""
+        stir note = ""
+    }
+}
+
+@cue scrub {
+    pilot mut kept_names: List<word> = []
+    pilot mut kept_fuels: List<word> = []
+    pilot mut kept_ids: List<word> = []
+    for each i in 0..ids.length() {
+        if ids[i] != cued_key(k) {
+            kept_names.push(names[i])
+            kept_fuels.push(fuels[i])
+            kept_ids.push(ids[i])
+        }
+    }
+    stir names = kept_names
+    stir fuels = kept_fuels
+    stir ids = kept_ids
+}
+
+<h1>Sortie board</h1>
+<form class="enlist" @submit="enlist">
+  <input name="callsign" placeholder="callsign" aria-label="Callsign" @bind="draft">
+  <input name="fuel" type="number" min="0" max="100" value="60" aria-label="Fuel">
+  <button>Enlist</button>
+</form>
+@if note != "" {
+<p class="note" role="alert">{note}</p>
+}
+<p class="tools">
+  <input placeholder="filter by callsign" aria-label="Filter" @bind="search">
+  <label><input type="checkbox" @check="gauges"> fuel gauges</label>
+</p>
+<ul class="sorties">
+@each i in 0..ids.length() {
+  @code pilot hide = search != "" and not names[i].to_lower().contains(search.to_lower())
+  <li @key="{ids[i]}" ?hidden="{hide}">
+    <koma:sortie @key="{ids[i]}" callsign="{names[i]}" fuel="{fuels[i].to_int()}" gauges="{gauges}"/>
+    <button class="scrub" @click="scrub">Scrub</button>
+  </li>
+}
+</ul>
+@if ids.length() == 0 {
+<p class="empty">No sorties yet. Enlist one above.</p>
+} @else {
+<p class="count">{word_from_int(ids.length())} on the board</p>
+}

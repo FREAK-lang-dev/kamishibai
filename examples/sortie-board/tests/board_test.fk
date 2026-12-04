@@ -1,0 +1,85 @@
+use std::test::{test_assert, test_assert_int}
+use akuma::{akuma_quiet, offering_fake, offering_release, ritual_next, finish, reply_status_of, reply_body_of}
+use kamishibai::{Ito, kamishibai_show, act, acting, ito_fake, ito_html, ito_frame, ito_komas, fake_cue, fake_cue_at, fake_input, fake_check, press_dir}
+use self::bay::{build_app, stage, switchboard}
+
+task read_all(path: word) -> word {
+    pilot t = fs::read_ticket(path)
+    pilot mut text = ""
+    if fs::result_ok(t) { text = fs::result_word(t) }
+    fs::result_release(t)
+    give back text
+}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+task main() {
+    -- the committed src/komas.fk must match komas/*.koma
+    test_assert_int("pressed", 3, press_dir("komas", "press-check.txt"))
+    test_assert("src/komas.fk is fresh (KS_PRESS=1 freak run)", read_all("press-check.txt") == read_all("src/komas.fk"))
+
+    pilot app = build_app()
+    akuma_quiet(app)
+
+    -- a briefing page, prerendered like a first visit
+    pilot o = offering_fake(app, "GET", "/sorties/2", "")
+    repeat while ritual_next(o) { switchboard(o) }
+    finish(o)
+    test_assert_int("page", 200, reply_status_of(o))
+    test_assert("title", reply_body_of(o).contains("<title>Sortie 2</title>"))
+    test_assert("orders", reply_body_of(o).contains("Sweep the eastern ridge."))
+    test_assert("raw hole", reply_body_of(o).contains("<strong>CLASSIFIED</strong>"))
+    test_assert("escaped braces", reply_body_of(o).contains("\{id\} prints as text"))
+    offering_release(o)
+
+    -- the board, live
+    pilot ito = ito_fake(kamishibai_show(0), "/")
+    pump(ito)
+    test_assert("empty", ito_html(ito).contains("No sorties yet."))
+
+    fake_cue(ito, "enlist", "callsign=&fuel=50")
+    pump(ito)
+    test_assert("note", ito_html(ito).contains("A sortie needs a callsign."))
+
+    fake_input(ito, "draft", "Kestrel")
+    pump(ito)
+    fake_cue(ito, "enlist", "callsign=Kestrel&fuel=30")
+    pump(ito)
+    fake_cue(ito, "enlist", "callsign=Valkyrie&fuel=80")
+    pump(ito)
+    say "after enlisting: " + word_from_int(ito_komas(ito)) + " komas"
+    test_assert_int("board + 2 sorties", 3, ito_komas(ito))
+    test_assert("draft cleared", not ito_html(ito).contains("value=\"Kestrel\""))
+    test_assert("low fuel can't launch", ito_html(ito).contains("30%"))
+
+    test_assert("refuel Kestrel", fake_cue_at(ito, "refuel", "1", ""))
+    pump(ito)
+    say "refuel frame: " + ito_frame(ito)
+    test_assert("55%", ito_html(ito).contains("55%"))
+
+    test_assert("launch Valkyrie", fake_cue_at(ito, "launch", "2", ""))
+    pump(ito)
+    test_assert("airborne", ito_html(ito).contains("Airborne."))
+
+    fake_input(ito, "search", "kes")
+    pump(ito)
+    test_assert("Valkyrie hidden, not gone", ito_html(ito).contains("hidden") and ito_komas(ito) == 3)
+    fake_input(ito, "search", "")
+    pump(ito)
+
+    fake_check(ito, "gauges", false)
+    pump(ito)
+    test_assert("no gauges", not ito_html(ito).contains("<meter"))
+
+    test_assert("scrub Kestrel", fake_cue_at(ito, "scrub", "1", ""))
+    pump(ito)
+    test_assert_int("board + 1 sortie", 2, ito_komas(ito))
+    test_assert("1 on the board", ito_html(ito).contains("1 on the board"))
+
+    fake_cue(ito, "__travel:/sorties/2", "")
+    pump(ito)
+    test_assert("travelled", ito_html(ito).contains("Orders: Sweep the eastern ridge."))
+    say "board: ok"
+}

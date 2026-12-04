@@ -1,0 +1,240 @@
+-- Pressed by kamishibai from .koma files. Edit those, then press again.
+use kamishibai::{Koma, koma_name, koma_key, el, shut, attr, cls, key, ink, ink_raw, cue, cue_key, cued, cued_value, cued_key, debut}
+use kamishibai::{hold_int, hold_word, hold_bool, hold_words, stir_int, stir_word, stir_bool, stir_words, bind, bind_check}
+use kamishibai::{panel, gift_int, gift_word, gift_bool, gifted_int, gifted_word, gifted_bool, scene_query, scene_param, scene_path, stage_title, travel, travel_link, press_yes}
+use akuma::{form_must, form_int, offering_release}
+use kamishibai::{cued_form}
+
+task board_koma(k: Koma) -> void {
+    stage_title(k, "Sortie board")
+    pilot mut names = hold_words(k, "names")
+    pilot mut fuels = hold_words(k, "fuels")
+    pilot mut ids = hold_words(k, "ids")
+    pilot mut next_id = hold_int(k, "next_id", 1)
+    pilot mut draft = hold_word(k, "draft", "")
+    pilot mut search = hold_word(k, "search", "")
+    pilot mut gauges = hold_bool(k, "gauges", true)
+    pilot mut note = hold_word(k, "note", "")
+    if cued(k, "enlist") {
+        pilot sheet = cued_form(k)
+        pilot callsign = form_must(sheet, "callsign").trim()
+        pilot fuel = form_int(sheet, "fuel", 50)
+        offering_release(sheet)
+        if callsign == "" {
+            note = stir_word(k, "note", "A sortie needs a callsign.")
+        } else {
+            names.push(callsign)
+            fuels.push(word_from_int(fuel))
+            ids.push(word_from_int(next_id))
+            stir_words(k, "names", names)
+            names = hold_words(k, "names")
+            stir_words(k, "fuels", fuels)
+            fuels = hold_words(k, "fuels")
+            stir_words(k, "ids", ids)
+            ids = hold_words(k, "ids")
+            next_id = stir_int(k, "next_id", next_id + 1)
+            draft = stir_word(k, "draft", "")
+            note = stir_word(k, "note", "")
+        }
+    }
+    if cued(k, "scrub") {
+        pilot mut kept_names: List<word> = []
+        pilot mut kept_fuels: List<word> = []
+        pilot mut kept_ids: List<word> = []
+        for each i in 0..ids.length() {
+            if ids[i] != cued_key(k) {
+                kept_names.push(names[i])
+                kept_fuels.push(fuels[i])
+                kept_ids.push(ids[i])
+            }
+        }
+        stir_words(k, "names", kept_names)
+        names = hold_words(k, "names")
+        stir_words(k, "fuels", kept_fuels)
+        fuels = hold_words(k, "fuels")
+        stir_words(k, "ids", kept_ids)
+        ids = hold_words(k, "ids")
+    }
+    el(k, "h1")
+    ink(k, "Sortie board")
+    shut(k)
+    el(k, "form")
+    attr(k, "class", "enlist")
+    cue(k, "submit", "enlist")
+    el(k, "input")
+    attr(k, "name", "callsign")
+    attr(k, "placeholder", "callsign")
+    attr(k, "aria-label", "Callsign")
+    bind(k, "draft")
+    shut(k)
+    el(k, "input")
+    attr(k, "name", "fuel")
+    attr(k, "type", "number")
+    attr(k, "min", "0")
+    attr(k, "max", "100")
+    attr(k, "value", "60")
+    attr(k, "aria-label", "Fuel")
+    shut(k)
+    el(k, "button")
+    ink(k, "Enlist")
+    shut(k)
+    shut(k)
+    if note != "" {
+        el(k, "p")
+        attr(k, "class", "note")
+        attr(k, "role", "alert")
+        ink(k, note)
+        shut(k)
+    }
+    el(k, "p")
+    attr(k, "class", "tools")
+    el(k, "input")
+    attr(k, "placeholder", "filter by callsign")
+    attr(k, "aria-label", "Filter")
+    bind(k, "search")
+    shut(k)
+    el(k, "label")
+    el(k, "input")
+    attr(k, "type", "checkbox")
+    bind_check(k, "gauges")
+    shut(k)
+    ink(k, " fuel gauges")
+    shut(k)
+    shut(k)
+    el(k, "ul")
+    attr(k, "class", "sorties")
+    for each i in 0..ids.length() {
+        pilot hide = search != "" and not names[i].to_lower().contains(search.to_lower())
+        el(k, "li")
+        key(k, ids[i])
+        if hide { attr(k, "hidden", "") }
+        panel(k, "sortie", ids[i])
+        gift_word(k, "callsign", names[i])
+        gift_int(k, "fuel", fuels[i].to_int())
+        gift_bool(k, "gauges", gauges)
+        shut(k)
+        el(k, "button")
+        attr(k, "class", "scrub")
+        cue(k, "click", "scrub")
+        ink(k, "Scrub")
+        shut(k)
+        shut(k)
+    }
+    shut(k)
+    if ids.length() == 0 {
+        el(k, "p")
+        attr(k, "class", "empty")
+        ink(k, "No sorties yet. Enlist one above.")
+        shut(k)
+    } else {
+        el(k, "p")
+        attr(k, "class", "count")
+        ink(k, word_from_int(ids.length()))
+        ink(k, " on the board")
+        shut(k)
+    }
+}
+
+task briefing_koma(k: Koma) -> void {
+    pilot id = scene_param(k, "id")
+    pilot stamp = "<strong>CLASSIFIED</strong>"
+    pilot mut orders = "Hold position."
+    if true {
+        pilot all = ["Escort the supply convoy.", "Sweep the eastern ridge.", "Hold the line at Yokohama."]
+        pilot n = id.to_int()
+        if n > 0 { orders = all[(n - 1) % all.length()] }
+    }
+    stage_title(k, "Sortie " + id)
+    el(k, "nav")
+    el(k, "a")
+    travel_link(k, "/")
+    ink(k, "back to the board")
+    shut(k)
+    shut(k)
+    el(k, "h1")
+    ink(k, "Sortie ")
+    ink(k, id)
+    shut(k)
+    el(k, "p")
+    attr(k, "class", "stamp")
+    ink_raw(k, stamp)
+    shut(k)
+    el(k, "p")
+    attr(k, "class", "orders")
+    ink(k, "Orders: ")
+    ink(k, orders)
+    shut(k)
+    el(k, "p")
+    ink(k, "Literal braces need a backslash: \{id\} prints as text.")
+    shut(k)
+}
+
+task sortie_koma(k: Koma) -> void {
+    pilot callsign = gifted_word(k, "callsign", "?")
+    pilot fuel = gifted_int(k, "fuel", 50)
+    pilot gauges = gifted_bool(k, "gauges", true)
+    pilot mut tank = hold_int(k, "tank", fuel)
+    pilot mut launched = hold_bool(k, "launched", false)
+    if cued(k, "refuel") {
+        pilot mut topped = tank + 25
+        if topped > 100 { topped = 100 }
+        tank = stir_int(k, "tank", topped)
+    }
+    if cued(k, "launch") {
+        tank = stir_int(k, "tank", tank - 40)
+        launched = stir_bool(k, "launched", true)
+    }
+    if cued(k, "curtain") {
+        say "sortie " + callsign + " scrubbed"
+        give back
+    }
+    el(k, "article")
+    attr(k, "class", "sortie")
+    el(k, "h2")
+    el(k, "a")
+    travel_link(k, "/sorties/" + koma_key(k))
+    ink(k, callsign)
+    shut(k)
+    shut(k)
+    if gauges {
+        el(k, "p")
+        el(k, "meter")
+        attr(k, "min", "0")
+        attr(k, "max", "100")
+        attr(k, "value", word_from_int(tank))
+        shut(k)
+        ink(k, " ")
+        ink(k, word_from_int(tank))
+        ink(k, "%")
+        shut(k)
+    }
+    if launched {
+        el(k, "p")
+        attr(k, "class", "airborne")
+        ink(k, "Airborne.")
+        shut(k)
+    } else {
+        el(k, "button")
+        cue(k, "click", "refuel")
+        if tank >= 100 { attr(k, "disabled", "") }
+        ink(k, "Refuel")
+        shut(k)
+        el(k, "button")
+        cue(k, "click", "launch")
+        if tank < 40 { attr(k, "disabled", "") }
+        ink(k, "Launch")
+        shut(k)
+    }
+    shut(k)
+}
+
+-- Draws a pressed koma; false when `k` isn't one of them.
+task press_stage(k: Koma) -> bool {
+    when koma_name(k) {
+        "board" -> { board_koma(k) }
+        "briefing" -> { briefing_koma(k) }
+        "sortie" -> { sortie_koma(k) }
+        _ -> { give back false }
+    }
+    give back true
+}

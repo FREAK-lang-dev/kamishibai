@@ -1,0 +1,18 @@
+@-- /sorties/:id is a page of its own. Travel starts it fresh, so all it
+@-- knows is the id in the URL.
+@koma briefing
+@code pilot id = scene_param(k, "id")
+@code pilot stamp = "<strong>CLASSIFIED</strong>"
+@code pilot mut orders = "Hold position."
+@code {
+    pilot all = ["Escort the supply convoy.", "Sweep the eastern ridge.", "Hold the line at Yokohama."]
+    pilot n = id.to_int()
+    if n > 0 { orders = all[(n - 1) % all.length()] }
+}
+@title "Sortie " + id
+
+<nav><a @travel="/">back to the board</a></nav>
+<h1>Sortie {id}</h1>
+<p class="stamp">{!stamp}</p>
+<p class="orders">Orders: {orders}</p>
+<p>Literal braces need a backslash: \{id\} prints as text.</p>
