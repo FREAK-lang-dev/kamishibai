@@ -52,12 +52,14 @@ task main() {
     say "after enlisting: " + word_from_int(ito_komas(ito)) + " komas"
     test_assert_int("board + 2 sorties", 3, ito_komas(ito))
     test_assert("draft cleared", not ito_html(ito).contains("value=\"Kestrel\""))
-    test_assert("low fuel can't launch", ito_html(ito).contains("30%"))
+    test_assert("Kestrel at 30%", ito_html(ito).contains("30%"))
+    test_assert("low fuel can't launch", ito_html(ito).contains("disabled"))
 
     test_assert("refuel Kestrel", fake_cue_at(ito, "refuel", "1", ""))
     pump(ito)
     say "refuel frame: " + ito_frame(ito)
     test_assert("55%", ito_html(ito).contains("55%"))
+    test_assert("now it can launch", not ito_html(ito).contains("disabled"))
 
     test_assert("launch Valkyrie", fake_cue_at(ito, "launch", "2", ""))
     pump(ito)

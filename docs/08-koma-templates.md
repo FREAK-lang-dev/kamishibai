@@ -376,6 +376,8 @@ press: 3 koma(s) from 3 file(s) -> src/komas.fk
 
 After that, the loop is: edit a `.koma` file, `KS_PRESS=1 freak run`, `freak run`. The press sorts files by name and writes nothing at all if any template has a problem.
 
+The press runs inside your app, so the app has to compile first. If a template presses into FREAK that doesn't compile (say a `{hole}` that isn't a word), `KS_PRESS=1 freak run` fails before it can press the fixed template. Put the stub back (or `git checkout src/komas.fk`), fix the template and press again.
+
 ### What the press wrote
 
 `src/komas.fk` is plain FREAK. Here is `sortie.koma` after pressing, unedited:
@@ -548,12 +550,14 @@ task main() {
     say "after enlisting: " + word_from_int(ito_komas(ito)) + " komas"
     test_assert_int("board + 2 sorties", 3, ito_komas(ito))
     test_assert("draft cleared", not ito_html(ito).contains("value=\"Kestrel\""))
-    test_assert("low fuel can't launch", ito_html(ito).contains("30%"))
+    test_assert("Kestrel at 30%", ito_html(ito).contains("30%"))
+    test_assert("low fuel can't launch", ito_html(ito).contains("disabled"))
 
     test_assert("refuel Kestrel", fake_cue_at(ito, "refuel", "1", ""))
     pump(ito)
     say "refuel frame: " + ito_frame(ito)
     test_assert("55%", ito_html(ito).contains("55%"))
+    test_assert("now it can launch", not ito_html(ito).contains("disabled"))
 
     test_assert("launch Valkyrie", fake_cue_at(ito, "launch", "2", ""))
     pump(ito)
@@ -618,7 +622,7 @@ oops/oops.koma:6: unknown directive @hover on <button> (events: click dblclick i
 oops/oops.koma:8: @koma oops ends with 1 block(s) still open
 ```
 
-An unclosed block is reported on the koma's last line. To press without touching disk, `press_text(name, text)` gives back the module as a word, and `press_errors()` gives back the problems (`""` when there were none).
+An unclosed block is reported on the line of the next `@koma`, or on the file's last line when none follows. To press without touching disk, `press_text(name, text)` gives back the module as a word, and `press_errors()` gives back the problems (`""` when there were none).
 
 Mistakes inside FREAK (a typo in a `@cue` block, a hole of the wrong type) pass the press and show up when `freak build` compiles `src/komas.fk`, with line numbers from that file.
 
