@@ -23,13 +23,17 @@ The press reads a `.koma` file line by line. Each line is one of four things:
 
 One file can hold several komas: each `@koma name` starts a new one and ends the one before. A typical koma is laid out top to bottom like a hand-written one:
 
-```text
+```koma
 @-- comments start with @--
-@koma counter                  <- the koma's name
-@gift int start = 0            <- what the parent hands it
-@hold int count = start        <- its own state
-@cue bump { stir count = count + 1 }    <- what happens on an event
-<p>Count: {count}</p>          <- what it draws
+@koma counter
+@-- what the parent hands it
+@gift int start = 0
+@-- its own state
+@hold int count = start
+@-- what happens on an event
+@cue bump { stir count = count + 1 }
+@-- what it draws
+<p>Count: {count}</p>
 <button @click="bump">+1</button>
 ```
 
@@ -137,7 +141,7 @@ kamishibai = "^0.3.0"
 
 The page. It holds the sortie list as three `words` lists side by side (name, fuel, id), reads new sorties from a submitted form, and draws one `<koma:sortie>` per entry.
 
-```text
+```koma
 @-- The front page: enlist sorties with a form, filter them, scrub them.
 @-- Each sortie card is its own koma (komas/sortie.koma) with its own state.
 @use akuma::{form_must, form_int, offering_release}
@@ -223,7 +227,7 @@ The page. It holds the sortie list as three `words` lists side by side (name, fu
 
 One card. The board gives it a callsign, a starting fuel and whether to show gauges. Its tank and launch state belong to the card, so refuelling one sortie redraws only that card.
 
-```text
+```koma
 @-- One sortie card. The board hands it gifts; tank and launched are its own.
 @koma sortie
 @gift word callsign = "?"
@@ -264,7 +268,7 @@ One card. The board gives it a callsign, a starting fuel and whether to show gau
 
 A scene of its own at `/sorties/:id`. A travel starts the new scene fresh, so the briefing only knows the id in its URL.
 
-```text
+```koma
 @-- /sorties/:id is a page of its own. Travel starts it fresh, so all it
 @-- knows is the id in the URL.
 @koma briefing
@@ -602,7 +606,7 @@ The refuel frame is the whole update for one click: the meter's `value`, the `55
 
 The press doesn't stop at the first mistake. It lists every problem as `file:line: problem`, and `press_dir` says them and writes nothing. This file has six:
 
-```text
+```koma
 <p>stray</p>
 @koma oops
 @hold float speed = 1.5
