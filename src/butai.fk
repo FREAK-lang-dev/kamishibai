@@ -278,10 +278,12 @@ task act(ito: Ito) -> bool {
                 ito.last_frame = frame
                 ito.frame_count += 1
                 if ito.mode == ks_mode_fake() {
-                    if ito.host_pos >= 0 and ito.host_pos >= array_len(ito.frames) {
-                        -- a host took every frame: start a fresh list
+                    if ito.host_pos >= 32 or (ito.host_pos > 0 and ito.host_pos >= array_len(ito.frames)) {
+                        -- drop the frames a host already took, keep the rest
+                        pilot kept = array_new()
+                        for each f in ito.host_pos..array_len(ito.frames) { array_push(kept, array_get(ito.frames, f)) }
                         array_release(ito.frames)
-                        ito.frames = array_new()
+                        ito.frames = kept
                         ito.host_pos = 0
                     }
                     array_push(ito.frames, frame)
@@ -375,13 +377,13 @@ task ks_travel_step(ito: Ito) -> bool {
     give back true
 }
 
-task ks_page(ito: Ito) -> word { give back ks_page_with(ito, "<script src=\"/_ks/kamishibai.js?v=" + kamishibai_version() + "\" defer></script>") }
+task ks_page(ito: Ito) -> word { give back ks_page_with(ito, ito.root_html, "<script src=\"/_ks/kamishibai.js?v=" + kamishibai_version() + "\" defer></script>") }
 
-task ks_page_with(ito: Ito, tail: word) -> word {
+task ks_page_with(ito: Ito, root: word, tail: word) -> word {
     pilot show = ito.show
     pilot mut target = ito.path
     if ito.query != "" { target = target + "?" + ito.query }
-    give back "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + ks_html(ito.title) + "</title><style>ks-koma\{display:contents\}" + kata_css() + "</style>" + show.head + "</head><body><div id=\"ks-root\" data-ks-path=\"" + ks_html(target) + "\">" + ito.root_html + "</div>" + tail + "</body></html>\n"
+    give back "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + ks_html(ito.title) + "</title><style>ks-koma\{display:contents\}" + kata_css() + "</style>" + show.head + "</head><body><div id=\"ks-root\" data-ks-path=\"" + ks_html(target) + "\">" + root + "</div>" + tail + "</body></html>\n"
 }
 
 -- ---------------------------------------------------------------- events
@@ -582,8 +584,12 @@ task ito_host(show: Kamishibai, target: word) -> Ito {
     give back ito
 }
 
--- The whole page after the first draw, with no browser script.
-task host_page(ito: Ito) -> word { give back ks_page_with(ito, "") }
+-- The whole page as the stage stands now, with no browser script. Frames
+-- committed so far are part of it, so host_take only gives later ones.
+task host_page(ito: Ito) -> word {
+    if ito.host_pos >= 0 { ito.host_pos = array_len(ito.frames) }
+    give back ks_page_with(ito, ks_stage_html(ito), "")
+}
 
 -- The next patch frame the host hasn't applied yet ("" when none).
 task host_take(ito: Ito) -> word {
