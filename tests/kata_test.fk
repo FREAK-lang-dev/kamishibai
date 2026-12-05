@@ -84,7 +84,7 @@ task main() {
     test_assert("field", html.contains("data-kt=\"field\" placeholder=\"callsign\""))
     test_assert("link href", html.contains("href=\"/raw\""))
     test_assert_word("portable", "", ito_portable(ito))
-    test_assert_int("first frame", 1, drain(ito))
+    test_assert_int("page covers the first frame", 0, drain(ito))
 
     -- a click by node id, as a host reports it
     pilot b = node_of(html, "data-kt=\"button\"")
@@ -102,6 +102,19 @@ task main() {
     host_feed(ito, node_of(html, "data-kt=\"checkbox\""), "change", "true")
     pump(ito)
     test_assert("ticked", host_take(ito).contains("armed: true"))
+    test_assert("typed value kept", ito_html(ito).contains("value=\"Valkyrie\""))
+    -- a page taken now shows the typing, and no older frame replays over it
+    test_assert("fresh page", host_page(ito).contains("value=\"Valkyrie\""))
+    test_assert_word("nothing to replay", "", host_take(ito))
+
+    -- a host one frame behind doesn't keep every frame it took
+    for each i in 0..40 {
+        host_feed(ito, b, "click", "")
+        pump(ito)
+        if i > 0 { host_take(ito) }
+    }
+    test_assert("still one behind", host_take(ito).contains("Count: 41"))
+    test_assert_word("caught up", "", host_take(ito))
 
     -- travel through a link, then back
     host_feed(ito, node_of(html, "href=\"/raw\""), "click", "")
