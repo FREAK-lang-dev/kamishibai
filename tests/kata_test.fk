@@ -1,0 +1,116 @@
+-- kata: shared primitives and the in-process host seam.
+use std::test::{test_assert, test_assert_int, test_assert_word}
+use std::string::{string_index_of}
+use akuma::{summon, akuma_quiet}
+use self::kami::{Koma, Ito, koma_name, cued, hold_int, stir_int, hold_bool, hold_word, el, shut, ink}
+use self::kata::{box, row, stack, text, heading, button, field, checkbox, link}
+use self::butai::{kamishibai_bind, scene, act, acting, ito_html, ito_komas, ito_host, host_page, host_take, host_feed, host_back, ito_portable}
+
+task counter(k: Koma) -> void {
+    pilot mut n = hold_int(k, "n", 0)
+    if cued(k, "bump") { n = stir_int(k, "n", n + 1) }
+    stack(k)
+    heading(k, 1, "Hangar")
+    text(k, "Count: " + word_from_int(n))
+    row(k)
+    button(k, "+1", "bump")
+    link(k, "/raw", "raw page")
+    shut(k)
+    field(k, "callsign", "callsign")
+    checkbox(k, "armed", "armed")
+    text(k, "armed: " + hold_word(k, "armed", "false"))
+    shut(k)
+}
+
+task raw(k: Koma) -> void {
+    el(k, "table")
+    ink(k, "html only")
+    shut(k)
+}
+
+task stage(k: Koma) -> void {
+    when koma_name(k) {
+        "counter" -> { counter(k) }
+        "raw" -> { raw(k) }
+        _ -> { }
+    }
+}
+
+task pump(ito: Ito) -> void {
+    repeat while act(ito) { stage(acting(ito)) }
+}
+
+-- The data-ks id of the first element whose HTML starts with `marker`.
+task node_of(html: word, marker: word) -> int {
+    pilot at = string_index_of(html, marker)
+    if at < 0 { give back -1 }
+    pilot head = html.substring(0, at)
+    pilot mut i = head.length() - 1
+    repeat while i > 0 and head.substring(i, 9) != "data-ks=\"" { i -= 1 }
+    pilot start = i + 9
+    pilot mut j = start
+    repeat while html.char_at(j) != "\"" { j += 1 }
+    give back html.substring(start, j - start).to_int()
+}
+
+task drain(ito: Ito) -> int {
+    pilot mut n = 0
+    pilot mut f = host_take(ito)
+    repeat while f != "" {
+        n += 1
+        f = host_take(ito)
+    }
+    give back n
+}
+
+task main() {
+    pilot app = summon()
+    akuma_quiet(app)
+    pilot show = kamishibai_bind(app)
+    scene(show, "/", "counter")
+    scene(show, "/raw", "raw")
+
+    pilot ito = ito_host(show, "/")
+    pump(ito)
+    pilot page = host_page(ito)
+    test_assert("page", page.contains("<div id=\"ks-root\""))
+    test_assert("no script", not page.contains("<script"))
+    test_assert("primitive css", page.contains("[data-kt=row]"))
+    pilot html = ito_html(ito)
+    test_assert("stack", html.contains("data-kt=\"stack\""))
+    test_assert("heading", html.contains("<h1 data-ks="))
+    test_assert("text", html.contains("data-kt=\"text\">Count: 0</span>"))
+    test_assert("checkbox input", html.contains("data-kt=\"checkbox\" type=\"checkbox\""))
+    test_assert("field", html.contains("data-kt=\"field\" placeholder=\"callsign\""))
+    test_assert("link href", html.contains("href=\"/raw\""))
+    test_assert_word("portable", "", ito_portable(ito))
+    test_assert_int("first frame", 1, drain(ito))
+
+    -- a click by node id, as a host reports it
+    pilot b = node_of(html, "data-kt=\"button\"")
+    test_assert("button node", b > 0)
+    host_feed(ito, b, "click", "")
+    pump(ito)
+    pilot f = host_take(ito)
+    test_assert("text patch", f.contains("\"Count: 1\""))
+    test_assert_word("drained", "", host_take(ito))
+
+    -- typing and ticking
+    host_feed(ito, node_of(html, "data-kt=\"field\""), "input", "Valkyrie")
+    pump(ito)
+    test_assert_int("no echo", 0, drain(ito))
+    host_feed(ito, node_of(html, "data-kt=\"checkbox\""), "change", "true")
+    pump(ito)
+    test_assert("ticked", host_take(ito).contains("armed: true"))
+
+    -- travel through a link, then back
+    host_feed(ito, node_of(html, "href=\"/raw\""), "click", "")
+    pump(ito)
+    test_assert("travelled", host_take(ito).contains("[\"u\",\"/raw\",1]"))
+    test_assert("raw is web-only", ito_portable(ito).contains("<table>"))
+    host_back(ito, "/")
+    pump(ito)
+    test_assert("back", host_take(ito).contains("[\"u\",\"/\",0]"))
+    test_assert("counter fresh", ito_html(ito).contains("Count: 0"))
+    say "kata: ok"
+}

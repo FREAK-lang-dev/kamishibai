@@ -88,6 +88,7 @@ shape Ito {
     travel_phase: int
     live: Live
     frame_count: int
+    host_pos: int
     slot_bytes: int
     slot_count: int
 }
@@ -115,7 +116,7 @@ task ks_new_ito(show: Kamishibai, o: Offering, mode: int) -> Ito {
     pilot owner = array_new()
     array_push(owner, "-1")
     pilot live = Live { slot: -1, pump: 0, reader: 0, waiting: false, closed: false, received: false, processed: false, message: "", token: "", identity: "", expires: 0, timers: 0, replay: array_new() }
-    give back Ito { show: show, o: o, mode: mode, path: "/", query: "", root: -1, k_name: array_new(), k_key: array_new(), k_parent: array_new(), k_depth: array_new(), k_alive: array_new(), k_queued: array_new(), k_card: array_new(), k_next: array_new(), k_slots: array_new(), k_gifts: array_new(), k_kids: array_new(), k_seen: array_new(), k_wrap: array_new(), k_debut: array_new(), k_drawn: array_new(), queue: array_new(), qpos: 0, drawn: array_new(), current: -1, stack: array_new(), gen: 0, autokeys: array_new(), panel_child: -1, cue_koma: -1, cue_name: "", cue_value: "", cue_key: "", cue_op: -1, cue_event: "", signals: array_new(), signal_pos: 0, effects: array_new(), k_topics: array_new(), next_node: 1, owner: owner, patches: array_new(), seq: 0, last_frame: "", frames: array_new(), root_html: "", title: show.title, error: "", released: false, params: array_new(), travel_to: "", travel_push: true, travel_phase: 0, live: live, frame_count: 0, slot_bytes: 0, slot_count: 0 }
+    give back Ito { show: show, o: o, mode: mode, path: "/", query: "", root: -1, k_name: array_new(), k_key: array_new(), k_parent: array_new(), k_depth: array_new(), k_alive: array_new(), k_queued: array_new(), k_card: array_new(), k_next: array_new(), k_slots: array_new(), k_gifts: array_new(), k_kids: array_new(), k_seen: array_new(), k_wrap: array_new(), k_debut: array_new(), k_drawn: array_new(), queue: array_new(), qpos: 0, drawn: array_new(), current: -1, stack: array_new(), gen: 0, autokeys: array_new(), panel_child: -1, cue_koma: -1, cue_name: "", cue_value: "", cue_key: "", cue_op: -1, cue_event: "", signals: array_new(), signal_pos: 0, effects: array_new(), k_topics: array_new(), next_node: 1, owner: owner, patches: array_new(), seq: 0, last_frame: "", frames: array_new(), root_html: "", title: show.title, error: "", released: false, params: array_new(), travel_to: "", travel_push: true, travel_phase: 0, live: live, frame_count: 0, host_pos: -1, slot_bytes: 0, slot_count: 0 }
 }
 
 task ks_new_koma(ito: Ito, name: word, keyw: word, parent: int) -> int {
