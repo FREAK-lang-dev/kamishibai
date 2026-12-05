@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Shared primitives (`kata`): `box`, `row`, `stack`, `scroll`, `text`, `heading`, `button`, `field`, `checkbox`, `image`, `link`. HTML hosts render them as tags with `data-kt`, with default CSS in the page.
+- An in-process host seam for desktop and native hosts: `ito_host`, `host_page`, `host_feed`, `host_back`, `host_take`, plus `ito_portable` to find HTML-only parts on stage.
+
 ## 0.3.0 "en" (縁, the bond)
 
 - Read submit cues with Akuma's form extractors and validation complaints, including repeated text fields and the submit button's value.

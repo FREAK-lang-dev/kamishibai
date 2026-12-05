@@ -11,9 +11,11 @@
 --   ["r", id]                remove node id
 --   ["k", id, [ids...]]      put id's children in this order
 --   ["T", title]             set document.title
+use self::kata::{kata_html_tag, kata_name}
 use self::kami::{Ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_children, ks_close_of, ks_html, ks_json_word, ks_kid}
 
-task ks_void_tag(tag: word) -> bool {
+task ks_void_tag(card_tag: word) -> bool {
+    pilot tag = kata_html_tag(card_tag)
     give back tag == "input" or tag == "br" or tag == "img" or tag == "hr" or tag == "meta" or tag == "link" or tag == "area" or tag == "base" or tag == "col" or tag == "embed" or tag == "source" or tag == "track" or tag == "wbr"
 }
 
@@ -84,12 +86,16 @@ task ks_render_op(ito: Ito, koma: int, card: int, i: int, fresh: bool, kids_fres
         give back
     }
     -- an element
-    pilot tag = ks_op(card, i, 1)
+    pilot card_tag = ks_op(card, i, 1)
+    pilot tag = kata_html_tag(card_tag)
     pilot id = ks_node_id(ito, koma, card, i, fresh)
     word_builder::append(out, "<" + tag + " data-ks=\"" + id + "\"")
+    pilot kt = kata_name(card_tag)
+    if kt != "" { word_builder::append(out, " data-kt=\"" + kt + "\"") }
+    if kt == "checkbox" { word_builder::append(out, " type=\"checkbox\"") }
     word_builder::append(out, ks_attr_text(card, i))
     word_builder::append(out, ">")
-    if ks_void_tag(tag) { give back }
+    if ks_void_tag(card_tag) { give back }
     pilot kids = ks_children(card, i)
     for each j in 0..kids.length() { ks_render_op(ito, koma, card, kids[j], fresh, kids_fresh, out) }
     word_builder::append(out, "</" + tag + ">")

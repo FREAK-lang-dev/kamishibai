@@ -1,0 +1,114 @@
+-- kamishibai::kata (型, the forms): primitives every host can draw.
+--
+-- Komas written with these run on the web (akuma), in a desktop WebView
+-- (Mado) and, later, natively in a cockpit window. Raw `el` / `ink_raw`
+-- stay available but tie a koma to HTML hosts.
+--
+--     stack(k)                      -- a column
+--       text(k, "Count: " + n)
+--       row(k)
+--         button(k, "+1", "bump")
+--         button(k, "reset", "reset")
+--       shut(k)
+--     shut(k)
+--
+-- Containers (box, row, stack, scroll) end with shut(k). The rest are
+-- leaves: they open and close themselves. Add attributes to a container
+-- right after opening it; `key(k, id)` works on containers too.
+use self::kami::{Koma, el, shut, attr, ink, cue, bind, bind_check, travel_link}
+
+-- containers
+task box(k: Koma) -> void { el(k, "~box") }
+task row(k: Koma) -> void { el(k, "~row") }
+task stack(k: Koma) -> void { el(k, "~stack") }
+task scroll(k: Koma) -> void { el(k, "~scroll") }
+
+-- A piece of text. `heading(k, 1..3, text)` for titles.
+task text(k: Koma, value: word) -> void {
+    el(k, "~text")
+    ink(k, value)
+    shut(k)
+}
+
+task heading(k: Koma, level: int, value: word) -> void {
+    pilot mut l = level
+    if l < 1 { l = 1 }
+    if l > 3 { l = 3 }
+    el(k, "~h" + word_from_int(l))
+    ink(k, value)
+    shut(k)
+}
+
+-- A button that fires cue `cue_name`.
+task button(k: Koma, label: word, cue_name: word) -> void {
+    el(k, "~button")
+    cue(k, "click", cue_name)
+    ink(k, label)
+    shut(k)
+}
+
+-- A one-line text field bound to word state `name`.
+task field(k: Koma, name: word, placeholder: word) -> void {
+    el(k, "~field")
+    if placeholder != "" { attr(k, "placeholder", placeholder) }
+    bind(k, name)
+    shut(k)
+}
+
+-- A checkbox bound to bool state `name`, with a label.
+task checkbox(k: Koma, name: word, label: word) -> void {
+    el(k, "~check")
+    el(k, "~checkbox")
+    bind_check(k, name)
+    shut(k)
+    ink(k, label)
+    shut(k)
+}
+
+task image(k: Koma, src: word, alt: word) -> void {
+    el(k, "~image")
+    attr(k, "src", src)
+    attr(k, "alt", alt)
+    shut(k)
+}
+
+-- A link that travels to another scene.
+task link(k: Koma, path: word, label: word) -> void {
+    el(k, "~link")
+    travel_link(k, path)
+    ink(k, label)
+    shut(k)
+}
+
+-- ---------------------------------------------------------------- hosts
+
+-- What an HTML host draws for a primitive tag ("~row" -> "div").
+task kata_html_tag(tag: word) -> word {
+    if not tag.starts_with("~") { give back tag }
+    when tag {
+        "~text" -> { give back "span" }
+        "~h1" -> { give back "h1" }
+        "~h2" -> { give back "h2" }
+        "~h3" -> { give back "h3" }
+        "~button" -> { give back "button" }
+        "~field" -> { give back "input" }
+        "~check" -> { give back "label" }
+        "~checkbox" -> { give back "input" }
+        "~image" -> { give back "img" }
+        "~link" -> { give back "a" }
+        _ -> { give back "div" }
+    }
+    give back "div"
+}
+
+-- The primitive's name without "~" ("" for raw HTML tags).
+task kata_name(tag: word) -> word {
+    if not tag.starts_with("~") { give back "" }
+    give back tag.substring(1, tag.length() - 1)
+}
+
+-- Default look for the primitives on HTML hosts (override with your own CSS
+-- on [data-kt=row] and friends).
+task kata_css() -> word {
+    give back "[data-kt=box]\{display:block\}[data-kt=row]\{display:flex;flex-direction:row;gap:.5rem;align-items:center\}[data-kt=stack]\{display:flex;flex-direction:column;gap:.5rem\}[data-kt=scroll]\{overflow:auto\}[data-kt=check]\{display:inline-flex;gap:.35rem;align-items:center\}"
+}

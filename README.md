@@ -170,6 +170,30 @@ task main() {
 problems. `examples/koma-shrine` is a whole app built this way, with a test
 that fails when `src/komas.fk` is stale.
 
+## Primitives and hosts
+
+Komas can draw with a small set of primitives instead of raw HTML. Any
+kamishibai host can show them: the web (akuma), a desktop window on Mado
+([shoji](docs/15-primitives-and-hosts.md)), and later a native cockpit window.
+
+| call | is |
+|---|---|
+| `box(k)`, `row(k)`, `stack(k)`, `scroll(k)` ... `shut(k)` | containers: plain, left to right, top to bottom, scrolling |
+| `text(k, s)`, `heading(k, 1..3, s)` | text |
+| `button(k, label, cue)` | a button that fires `cue` |
+| `field(k, name, placeholder)`, `checkbox(k, name, label)` | inputs bound to state `name` |
+| `image(k, src, alt)`, `link(k, path, label)` | an image, a travelling link |
+
+On the web they become ordinary tags with `data-kt="row"` and friends
+(default CSS is in the page; style `[data-kt=row]` yourself to change it).
+`el`, `attr` and `ink_raw` still work, but tie a koma to HTML hosts:
+`ito_portable(ito)` names the first HTML-only part on stage.
+
+A host runs a show in-process with `ito_host(show, path)`, pumps it as
+usual, loads `host_page(ito)`, sends events with `host_feed(ito, node,
+event, value)` / `host_back(ito, path)` and applies the frames from
+`host_take(ito)`. Same patch format as the browser script.
+
 ## Testing without a browser
 
 ```fk

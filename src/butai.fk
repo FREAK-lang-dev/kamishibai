@@ -3,6 +3,7 @@
 -- fake itos for tests.
 use akuma::{Akuma, Offering, kenzoku, redirect, rite_get, ritual_name, path_of, query_word, reply_html, reply_bytes, reply_text, possess, possess_patience, heed, heed_kind, chant, dispel, offering_fake}
 use self::kami::{Kamishibai, Ito, Koma, kamishibai_shows, ks_new_ito, ks_new_koma, ks_enqueue, ks_drop_koma, ks_leave, ks_release_ito, ks_geti, ks_seti, ks_op, ks_op_set, ks_op_count, ks_find_node, ks_children, ks_store_slot, ks_html, ks_kid, ks_mode_fake, ks_mode_prerender, ks_mode_live, ks_mode_done, ks_path_match, ks_json_word, ks_split}
+use self::kata::{kata_css, kata_name}
 use self::sabaki::{ks_commit_turn, ks_stage_html}
 use self::client::{ks_client_js}
 use self::signals::{ks_signal_step}
@@ -276,7 +277,15 @@ task act(ito: Ito) -> bool {
             if frame != "" {
                 ito.last_frame = frame
                 ito.frame_count += 1
-                if ito.mode == ks_mode_fake() { array_push(ito.frames, frame) }
+                if ito.mode == ks_mode_fake() {
+                    if ito.host_pos >= 0 and ito.host_pos >= array_len(ito.frames) {
+                        -- a host took every frame: start a fresh list
+                        array_release(ito.frames)
+                        ito.frames = array_new()
+                        ito.host_pos = 0
+                    }
+                    array_push(ito.frames, frame)
+                }
             }
             if ito.mode == ks_mode_prerender() {
                 reply_html(ito.o, 200, ks_page(ito))
@@ -366,11 +375,13 @@ task ks_travel_step(ito: Ito) -> bool {
     give back true
 }
 
-task ks_page(ito: Ito) -> word {
+task ks_page(ito: Ito) -> word { give back ks_page_with(ito, "<script src=\"/_ks/kamishibai.js?v=" + kamishibai_version() + "\" defer></script>") }
+
+task ks_page_with(ito: Ito, tail: word) -> word {
     pilot show = ito.show
     pilot mut target = ito.path
     if ito.query != "" { target = target + "?" + ito.query }
-    give back "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + ks_html(ito.title) + "</title><style>ks-koma\{display:contents\}</style>" + show.head + "</head><body><div id=\"ks-root\" data-ks-path=\"" + ks_html(target) + "\">" + ito.root_html + "</div><script src=\"/_ks/kamishibai.js?v=" + kamishibai_version() + "\" defer></script></body></html>\n"
+    give back "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>" + ks_html(ito.title) + "</title><style>ks-koma\{display:contents\}" + kata_css() + "</style>" + show.head + "</head><body><div id=\"ks-root\" data-ks-path=\"" + ks_html(target) + "\">" + ito.root_html + "</div>" + tail + "</body></html>\n"
 }
 
 -- ---------------------------------------------------------------- events
@@ -553,3 +564,58 @@ task ito_release(ito: Ito) -> void { ks_release_ito(ito) }
 
 -- The show kamishibai_on made `index`-th (0 for most apps): handy in tests.
 task kamishibai_show(index: int) -> Kamishibai { give back kamishibai_shows[index] }
+
+-- ---------------------------------------------------------------- hosts
+-- A host runs a show in-process, without akuma's socket: a desktop WebView
+-- (Mado), a native window, a test. The loop is
+--     pilot ito = ito_host(show, "/")
+--     repeat while act(ito) { stage(acting(ito)) }     -- first draw
+--     load host_page(ito) into the view
+--     each event:  host_feed(ito, node, event, value)
+--                  repeat while act(ito) { stage(acting(ito)) }
+--                  repeat while frame != "" { apply frame  frame = host_take(ito) }
+-- Frames are the same JSON patch frames the browser script applies.
+
+task ito_host(show: Kamishibai, target: word) -> Ito {
+    pilot ito = ito_fake(show, target)
+    ito.host_pos = 0
+    give back ito
+}
+
+-- The whole page after the first draw, with no browser script.
+task host_page(ito: Ito) -> word { give back ks_page_with(ito, "") }
+
+-- The next patch frame the host hasn't applied yet ("" when none).
+task host_take(ito: Ito) -> word {
+    if ito.host_pos < 0 or ito.host_pos >= array_len(ito.frames) { give back "" }
+    pilot frame = array_get(ito.frames, ito.host_pos)
+    ito.host_pos = ito.host_pos + 1
+    give back frame
+}
+
+-- An event on node `node` (its data-ks id): click, input, change, submit,
+-- keydown, focusin, focusout. `value` as the browser script would send it.
+task host_feed(ito: Ito, node: int, event: word, value: word) -> void {
+    ks_hear(ito, "e\t" + word_from_int(ito.seq + 1) + "\t" + word_from_int(node) + "\t" + event + "\t" + value)
+}
+
+-- Back / forward in the host's history moved to `path`.
+task host_back(ito: Ito, path: word) -> void { host_feed(ito, 0, "__travel", path) }
+
+-- "" when every koma on stage draws only primitives (any host can show
+-- it); else the first HTML-only thing found, like "<table>" or "ink_raw".
+task ito_portable(ito: Ito) -> word {
+    for each koma in 0..array_len(ito.k_name) {
+        if array_get(ito.k_alive, koma) == "1" {
+            pilot card = ks_geti(ito.k_card, koma)
+            if card >= 0 {
+                for each j in 0..ks_op_count(card) {
+                    pilot kind = ks_op(card, j, 0)
+                    if kind == "r" { give back "ink_raw in " + array_get(ito.k_name, koma) }
+                    if kind == "<" and kata_name(ks_op(card, j, 1)) == "" { give back "<" + ks_op(card, j, 1) + "> in " + array_get(ito.k_name, koma) }
+                }
+            }
+        }
+    }
+    give back ""
+}
