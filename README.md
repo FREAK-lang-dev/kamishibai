@@ -17,7 +17,7 @@ The Shrine example includes the generated FREAK source.
 freak --version
 git clone --depth 1 --branch v0.3.0 https://github.com/FREAK-lang-dev/kamishibai.git
 cd kamishibai/examples/koma-shrine
-freak hangar install
+hangar install
 freak run --c --O0
 ```
 
@@ -51,7 +51,7 @@ freak run --c --O0
 
 If you already have a Shrine executable, `KS_PRESS=1 ./src/main` runs the press directly on Linux. The press reads the templates from disk, so this skips recompiling solely to regenerate the source. The next run builds the changed FREAK source. Unchanged source and flags can hit the `freak run` cache. The C backend with `--O0` is the development profile used here. The default `freak build` uses LLVM with `--O2`.
 
-For an existing Hangar project, add the library with `freak hangar add kamishibai "^0.3.0"`.
+For an existing Hangar project, add the library with `hangar add kamishibai "^0.3.0"`.
 
 See the [hand-written counter](docs/02-komas-and-the-stage.md#hand-written-counter) for the stage loop and render calls behind a template.
 

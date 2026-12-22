@@ -369,7 +369,7 @@ task press_stage(k: Koma) -> bool { give back false }
 Then install, press and serve:
 
 ```sh
-freak hangar install
+hangar install
 KS_PRESS=1 freak run --c --O0
 freak run --c --O0
 ```
